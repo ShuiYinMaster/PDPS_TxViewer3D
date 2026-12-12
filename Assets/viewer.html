@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>TxViewer 3D</title>
+<style>
+  :root{
+    --bg:#0a0d14; --panel:rgba(14,19,28,.82); --line:#212a3a;
+    --text:#d7dee9; --text2:#a8b3c4; --dim:#6f7b8d;
+    --accent:#4f8cff; --purple:#a371f7;
+    --mono:"Cascadia Mono",Consolas,"JetBrains Mono",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+    font-family:"Microsoft YaHei UI",-apple-system,"Segoe UI",sans-serif;font-size:12.5px}
+  canvas{display:block;width:100%;height:100%;cursor:grab}
+  canvas.dragging{cursor:grabbing}
+
+  #hud{position:absolute;left:14px;top:14px;max-width:420px;pointer-events:none}
+  .card{background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);
+    border-radius:10px;padding:10px 13px;font-family:var(--mono);font-size:11px;line-height:1.75;color:var(--text2)}
+  .card b{color:var(--text);font-weight:600;font-size:12.5px}
+  .card .row{display:flex;gap:14px;flex-wrap:wrap}
+  .card .k{color:var(--dim)}
+
+  #tip{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);color:var(--dim);
+    font-size:11px;font-family:var(--mono);background:var(--panel);border:1px solid var(--line);
+    border-radius:8px;padding:5px 12px;backdrop-filter:blur(8px);white-space:nowrap}
+
+  #axis{position:absolute;right:16px;bottom:16px;width:84px;height:84px;pointer-events:none;opacity:.9}
+
+  #loading{position:absolute;inset:0;display:none;place-items:center;background:rgba(10,13,20,.7);
+    backdrop-filter:blur(2px);z-index:5}
+  #loading.on{display:grid}
+  #loading .ring{width:34px;height:34px;border-radius:50%;border:2.5px solid var(--line);
+    border-top-color:var(--accent);animation:spin .8s linear infinite;margin:0 auto}
+  #loading .lbl{margin-top:12px;color:var(--text2);font-family:var(--mono);font-size:11.5px;text-align:center}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  #err{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:560px;
+    background:rgba(248,81,73,.08);border:1px solid rgba(248,81,73,.35);color:#ff9d97;
+    border-radius:10px;padding:14px 18px;font-size:12.5px;line-height:1.7;display:none;z-index:6}
+  #err.on{display:block}
+
+  /* light backgrounds need inverted chrome, otherwise the HUD vanishes */
+  body[data-bg="light"] .card,
+  body[data-bg="white"] .card{
+    background:rgba(255,255,255,.88);border-color:rgba(18,26,42,.14);color:#2b3446;
+    box-shadow:0 6px 20px rgba(16,24,40,.10);
+  }
+  body[data-bg="light"] .card b,
+  body[data-bg="white"] .card b{color:#0d131f}
+  body[data-bg="light"] .card .k,
+  body[data-bg="white"] .card .k{color:#6a7588}
+  body[data-bg="light"] #tip,
+  body[data-bg="white"] #tip{
+    background:rgba(255,255,255,.88);color:#5a6578;border-color:rgba(18,26,42,.14);
+  }
+  body[data-bg="light"] #axis circle,
+  body[data-bg="white"] #axis circle{stroke:rgba(18,26,42,.20)}
+  body[data-bg="light"] #loading,
+  body[data-bg="white"] #loading{background:rgba(246,248,251,.75)}
+  body[data-bg="light"] #loading .lbl,
+  body[data-bg="white"] #loading .lbl{color:#3a4558}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="hud">
+  <div class="card" id="info">
+    <b>TxViewer 3D</b><br>
+    <span class="k">等待模型…</span>
+  </div>
+</div>
+
+<svg id="axis" viewBox="-42 -42 84 84">
+  <circle cx="0" cy="0" r="34" fill="none" stroke="#212a3a" stroke-width="1"/>
+  <line id="ax" x1="0" y1="0" x2="0" y2="0" stroke="#f85149" stroke-width="2" stroke-linecap="round"/>
+  <line id="ay" x1="0" y1="0" x2="0" y2="0" stroke="#3fb950" stroke-width="2" stroke-linecap="round"/>
+  <line id="az" x1="0" y1="0" x2="0" y2="0" stroke="#4f8cff" stroke-width="2" stroke-linecap="round"/>
+  <text id="tx" x="0" y="0" fill="#f85149" font-size="9" font-family="monospace">X</text>
+  <text id="ty" x="0" y="0" fill="#3fb950" font-size="9" font-family="monospace">Y</text>
+  <text id="tz" x="0" y="0" fill="#4f8cff" font-size="9" font-family="monospace">Z</text>
+</svg>
+
+<div id="tip">左键旋转 · 右键平移 · 滚轮缩放 · 双击适应</div>
+<div id="loading"><div><div class="ring"></div><div class="lbl" id="loadLbl">加载中…</div></div></div>
+<div id="err"></div>
+
+<script>
+"use strict";
+
+/* ============================ host bridge ============================ */
+const host = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+function notify(msg) { try { host && host.postMessage(msg); } catch (e) { } }
+function showError(message) {
+  const box = document.getElementById("err");
+  box.textContent = message;
+  box.classList.add("on");
+  document.getElementById("loading").classList.remove("on");
+  notify({ type: "error", message: message });
+}
+
+/* ============================== math ================================ */
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += a[k*4+j] * b[i*4+k];
+    o[i*4+j] = s;
+  }
+  return o;
+}
+function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy/2), o = new Float32Array(16);
+  o[0] = f/aspect; o[5] = f; o[10] = (far+near)/(near-far); o[11] = -1;
+  o[14] = 2*far*near/(near-far);
+  return o;
+}
+function ortho(halfHeight, aspect, near, far) {
+  const halfWidth = halfHeight * aspect;
+  const o = new Float32Array(16);
+  o[0] = 1 / halfWidth;
+  o[5] = 1 / halfHeight;
+  o[10] = -2 / (far - near);
+  o[14] = -(far + near) / (far - near);
+  o[15] = 1;
+  return o;
+}
+
+// Column-major storage of the world->camera matrix: the basis vectors form
+// the ROWS of the rotation part, so they are scattered across the columns.
+function lookAt(eye, center, up) {
+  const z = norm(sub(eye, center)), x = norm(cross(up, z)), y = cross(z, x);
+  return new Float32Array([
+    x[0], y[0], z[0], 0,
+    x[1], y[1], z[1], 0,
+    x[2], y[2], z[2], 0,
+    -dot(x,eye), -dot(y,eye), -dot(z,eye), 1
+  ]);
+}
+
+/* ============================= shaders ============================== */
+const SH = {
+  attrs: { gl2: "in vec3 aPos; in vec3 aCol; in vec3 aNor;",
+           gl1: "attribute vec3 aPos; attribute vec3 aBary; attribute vec3 aCol; attribute vec3 aNor;" },
+  vary:  { gl2: "out vec3 vBary; out vec3 vCol; out vec3 vNor; out vec3 vPosW;",
+           gl1: "varying vec3 vBary; varying vec3 vCol; varying vec3 vNor; varying vec3 vPosW;" },
+  fin:   { gl2: "in vec3 vBary; in vec3 vCol; in vec3 vNor; in vec3 vPosW;",
+           gl1: "varying vec3 vBary; varying vec3 vCol; varying vec3 vNor; varying vec3 vPosW;" },
+  fout:  { gl2: "out vec4 fragColor;", gl1: "" },
+  fwrite:{ gl2: "fragColor = vec4(col, 1.0);", gl1: "gl_FragColor = vec4(col, 1.0);" },
+};
+
+function buildShaders(isGL2, canDeriv) {
+  const p = k => SH[k][isGL2 ? "gl2" : "gl1"];
+  const vsHead = isGL2 ? "#version 300 es\nprecision highp float;\n" : "";
+  const fsHead = isGL2 ? "#version 300 es\n" : (canDeriv ? "#extension GL_OES_standard_derivatives : enable\n" : "");
+  const edge = canDeriv ? `
+    if (uEdge > 0.5) {
+      vec3 fw = fwidth(vBary);
+      vec3 s = smoothstep(vec3(0.0), fw * 1.35, vBary);
+      float e = 1.0 - min(min(s.x, s.y), s.z);
+      col = mix(col, uEdgeColor, clamp(e, 0.0, 1.0) * 0.85);
+    }` : "";
+
+  const vs = `${vsHead}${p("attrs")}
+uniform mat4 uMVP; uniform mat3 uNM;
+${p("vary")}
+void main(){
+  // Corner index is implicit in a non-indexed draw: no barycentric buffer needed.
+  ${isGL2 ? `int corner = gl_VertexID % 3;
+  vBary = corner == 0 ? vec3(1.0, 0.0, 0.0) : (corner == 1 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));`
+    : "vBary = aBary;"}
+  vCol = aCol; vNor = normalize(uNM * aNor); vPosW = aPos;
+  gl_Position = uMVP * vec4(aPos, 1.0);
+}`;
+
+  const fs = `${fsHead}precision highp float;
+${p("fin")}
+uniform float uEdge; uniform vec3 uEdgeColor; uniform int uColorMode; uniform vec3 uBase;
+uniform vec3 uEye;
+${p("fout")}
+void main(){
+  vec3 n = normalize(vNor);
+  if (!gl_FrontFacing) n = -n;
+
+  vec3 V = normalize(uEye - vPosW);
+  vec3 L1 = normalize(vec3(0.55, 0.72, 0.85));
+  vec3 L2 = normalize(vec3(-0.65, -0.35, 0.60));
+  vec3 L3 = normalize(vec3(0.10, -0.85, 0.40));
+
+  float d1 = max(dot(n, L1), 0.0);
+  float d2 = max(dot(n, L2), 0.0);
+  float d3 = max(dot(n, L3), 0.0);
+
+  vec3 base = (uColorMode == 0) ? uBase
+            : (uColorMode == 1 ? vCol
+            : (uColorMode == 3 ? vCol : (n * 0.5 + 0.5)));
+
+  // two diffuse lobes + soft fill so flat CAD faces never go fully black
+  float diffuse = d1 * 0.66 + d2 * 0.20 + d3 * 0.12;
+  vec3 col = base * (0.24 + diffuse);
+
+  // Blinn-Phong highlight: sells machined metal without a texture
+  vec3 H1 = normalize(L1 + V);
+  float spec = pow(max(dot(n, H1), 0.0), 46.0) * 0.24;
+  vec3 H2 = normalize(L2 + V);
+  spec += pow(max(dot(n, H2), 0.0), 26.0) * 0.10;
+  col += vec3(spec) * (0.55 + 0.45 * base);
+
+  // fresnel rim picks up a cool environment tint at grazing angles
+  float fres = pow(1.0 - max(dot(n, V), 0.0), 2.6);
+  vec3 env = mix(vec3(0.055, 0.070, 0.100), vec3(0.24, 0.32, 0.46), n.z * 0.5 + 0.5);
+  col += fres * env * 0.95;
+
+  col = pow(col, vec3(0.92));
+  ${edge}
+  ${p("fwrite")}
+}`;
+  return { vs, fs };
+}
+
+/* ============================== viewer ============================== */
+class Viewer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.gl2 = canvas.getContext("webgl2", { antialias: true, alpha: false });
+    this.isGL2 = !!this.gl2;
+    this.gl = this.gl2 || canvas.getContext("webgl", { antialias: true, alpha: false });
+    if (!this.gl) throw new Error("此环境不支持 WebGL");
+    this.canDeriv = this.isGL2 || !!this.gl.getExtension("OES_standard_derivatives");
+
+    this.cam = { theta: 0.85, phi: 1.05, dist: 3, target: [0,0,0], fov: 0.75 };
+    this.projection = "ortho";
+    this.background = "deep";
+    this.auto = false; this.wire = false; this.box = false; this.raf = null;
+    this.colorMode = 1; this.parts = []; this.ranges = [];
+    this.needsDraw = true;
+    this.compile();
+    this.bindInput();
+    this.loop = this.loop.bind(this);
+  }
+
+  static BACKGROUNDS = {
+    deep:  { clear: [0.039, 0.051, 0.078], edge: [0.05, 0.08, 0.13] },
+    slate: { clear: [0.115, 0.130, 0.155], edge: [0.03, 0.04, 0.05] },
+    light: { clear: [0.745, 0.765, 0.795], edge: [0.16, 0.19, 0.24] },
+    white: { clear: [0.965, 0.970, 0.980], edge: [0.22, 0.25, 0.30] },
+  };
+
+  setBackground(name) {
+    const preset = Viewer.BACKGROUNDS[name] || Viewer.BACKGROUNDS.deep;
+    this.background = name;
+    this.clearColor = preset.clear;
+    this.edgeColor = preset.edge;
+    document.body.dataset.bg = name;
+    this.requestDraw();
+  }
+
+  compile() {
+    const gl = this.gl;
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+        throw new Error("着色器编译失败：" + gl.getShaderInfoLog(s));
+      return s;
+    };
+    const { vs, fs } = buildShaders(this.isGL2, this.canDeriv);
+    const program = gl.createProgram();
+    gl.attachShader(program, sh(gl.VERTEX_SHADER, vs));
+    gl.attachShader(program, sh(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+      throw new Error("着色器链接失败：" + gl.getProgramInfoLog(program));
+    this.program = program;
+    this.loc = {
+      aPos: gl.getAttribLocation(program, "aPos"),
+      aBary: gl.getAttribLocation(program, "aBary"),
+      aCol: gl.getAttribLocation(program, "aCol"),
+      aNor: gl.getAttribLocation(program, "aNor"),
+      uMVP: gl.getUniformLocation(program, "uMVP"),
+      uNM: gl.getUniformLocation(program, "uNM"),
+      uEdge: gl.getUniformLocation(program, "uEdge"),
+      uEdgeColor: gl.getUniformLocation(program, "uEdgeColor"),
+      uColorMode: gl.getUniformLocation(program, "uColorMode"),
+      uBase: gl.getUniformLocation(program, "uBase"),
+      uEye: gl.getUniformLocation(program, "uEye"),
+    };
+    this.buf = {
+      pos: gl.createBuffer(), bary: gl.createBuffer(), col: gl.createBuffer(),
+      nor: gl.createBuffer(), box: gl.createBuffer(),
+    };
+  }
+
+  async load(url) {
+    document.getElementById("loading").classList.add("on");
+    document.getElementById("err").classList.remove("on");
+    document.getElementById("loadLbl").textContent = "解码中…";
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) throw new Error("无法读取模型数据（HTTP " + response.status + "）");
+      const buffer = await response.arrayBuffer();
+      this.build(buffer);
+      document.getElementById("loading").classList.remove("on");
+      notify({
+        type: "loaded", triangles: this.header.triangles, parts: this.parts.length,
+        debug: {
+          count: this.count,
+          ranges: this.ranges.slice(0, 3),
+          frame: this.frame,
+          cam: this.cam,
+          glError: this.gl.getError(),
+          canvas: [this.canvas.width, this.canvas.height],
+        },
+      });
+    } catch (e) {
+      showError(e.message || String(e));
+    }
+  }
+
+  build(buffer) {
+    const view = new DataView(buffer);
+    const magic = new TextDecoder().decode(new Uint8Array(buffer, 0, 4));
+    if (magic !== "MSH2") throw new Error("模型数据头无效（" + magic + "）");
+    const headerLen = view.getUint32(4, true);
+    this.header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, headerLen)));
+    let offset = 8 + headerLen;
+    offset += (4 - offset % 4) % 4;
+
+    const vertexCount = this.header.vertices;
+    const triangleCount = this.header.triangles;
+    const pos = new Float32Array(buffer, offset, vertexCount * 3); offset += vertexCount * 12;
+    const idx = new Uint32Array(buffer, offset, triangleCount * 3); offset += triangleCount * 12;
+    const col = new Uint8Array(buffer, offset, triangleCount * 3);
+
+    // Expand to per-triangle vertices: flat normals + per-face colour + barycentric.
+    const n = triangleCount * 3;
+    // Positions stay float; colour and normal are normalised integers. On a
+    // 15M-triangle assembly this is the difference between ~2 GB and ~800 MB.
+    const P = new Float32Array(n * 3),
+          C = new Uint8Array(n * 3),
+          N = new Int8Array(n * 3);
+    this.ranges = this.header.parts.map(() => ({ start: 0, count: 0 }));
+
+    let t = 0;
+    for (let p = 0; p < this.header.parts.length; p++) {
+      const part = this.header.parts[p];
+      const first = t;
+      for (let k = 0; k < part.triangles; k++, t++) {
+        const a = idx[t*3], b = idx[t*3+1], c = idx[t*3+2];
+        const pa = [pos[a*3], pos[a*3+1], pos[a*3+2]];
+        const pb = [pos[b*3], pos[b*3+1], pos[b*3+2]];
+        const pc = [pos[c*3], pos[c*3+1], pos[c*3+2]];
+        const nr = norm(cross(sub(pb, pa), sub(pc, pa)));
+        const nx = Math.round(nr[0] * 127), ny = Math.round(nr[1] * 127), nz = Math.round(nr[2] * 127);
+        const r = col[t*3], g = col[t*3+1], bl = col[t*3+2];
+        const o = t * 9;
+        P.set(pa, o); P.set(pb, o+3); P.set(pc, o+6);
+        N[o] = nx; N[o+1] = ny; N[o+2] = nz;
+        N[o+3] = nx; N[o+4] = ny; N[o+5] = nz;
+        N[o+6] = nx; N[o+7] = ny; N[o+8] = nz;
+        for (let v = 0; v < 3; v++) { C[o+v*3] = r; C[o+v*3+1] = g; C[o+v*3+2] = bl; }
+      }
+      this.ranges[p] = { start: first * 3, count: (t - first) * 3 };
+    }
+
+    const upload = (buffer, data) => {
+      this.gl.bindBuffer(this.gl.ARRAY_BUFFER, buffer);
+      this.gl.bufferData(this.gl.ARRAY_BUFFER, data, this.gl.STATIC_DRAW);
+    };
+    upload(this.buf.pos, P); upload(this.buf.col, C); upload(this.buf.nor, N);
+    this.count = n;
+    this.fileColors = C;
+    this.parts = this.header.parts.map(p => true);
+
+    // Bounding box wireframe
+    const [lo, hi] = [this.header.bboxMin, this.header.bboxMax];
+    const v = [
+      [lo[0],lo[1],lo[2]],[hi[0],lo[1],lo[2]], [hi[0],lo[1],lo[2]],[hi[0],hi[1],lo[2]],
+      [hi[0],hi[1],lo[2]],[lo[0],hi[1],lo[2]], [lo[0],hi[1],lo[2]],[lo[0],lo[1],lo[2]],
+      [lo[0],lo[1],hi[2]],[hi[0],lo[1],hi[2]], [hi[0],lo[1],hi[2]],[hi[0],hi[1],hi[2]],
+      [hi[0],hi[1],hi[2]],[lo[0],hi[1],hi[2]], [lo[0],hi[1],hi[2]],[lo[0],lo[1],hi[2]],
+      [lo[0],lo[1],lo[2]],[lo[0],lo[1],hi[2]], [hi[0],lo[1],lo[2]],[hi[0],lo[1],hi[2]],
+      [hi[0],hi[1],lo[2]],[hi[0],hi[1],hi[2]], [lo[0],hi[1],lo[2]],[lo[0],hi[1],hi[2]],
+    ];
+    this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.buf.box);
+    this.gl.bufferData(this.gl.ARRAY_BUFFER, new Float32Array(v.flat()), this.gl.STATIC_DRAW);
+
+    this.frame = this.robustFrame();
+    this.reset();
+    this.updateHud();
+    this.needsDraw = true;
+  }
+
+  // Frame from the absolute bounding box. Statistical trimming (IQR) cannot
+  // tell a stray instance from a legitimately slender part: a long tube has
+  // most of its vertices on the wall and only a few on the end caps, so any
+  // vertex-count gate cuts the caps off. Showing everything is always correct;
+  // the user can zoom in.
+  robustFrame() {
+    const lo = this.header.bboxMin.slice();
+    const hi = this.header.bboxMax.slice();
+    const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+    const radius = Math.max(1e-6, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2);
+    return { lo, hi, center, radius };
+  }
+
+  reset() {
+    if (!this.frame) return;
+    this.cam.target = [...this.frame.center];
+    this.cam.dist = this.frame.radius * 2.8;
+    this.cam.theta = 0.85;
+    this.cam.phi = 1.05;
+    this.needsDraw = true;
+    this.requestDraw();
+  }
+
+  setView(name) {
+    if (!this.frame) return;
+    const views = {
+      iso:   [0.85, 1.05],
+      front: [Math.PI / 2, Math.PI / 2],
+      top:   [Math.PI / 2, 0.06],
+      right: [0, Math.PI / 2],
+    };
+    const v = views[name] || views.iso;
+    this.cam.theta = v[0]; this.cam.phi = v[1];
+    this.requestDraw();
+  }
+
+  // Per-part palette: industrial CAD parts are almost always a single neutral
+  // grey, which reads as a "clay model". Colouring by part makes assemblies
+  // legible without changing the geometry.
+  static PALETTE = [
+    [0.36, 0.56, 0.86], [0.30, 0.74, 0.68], [0.86, 0.62, 0.32], [0.72, 0.45, 0.82],
+    [0.42, 0.72, 0.44], [0.88, 0.48, 0.46], [0.44, 0.62, 0.80], [0.78, 0.72, 0.38],
+    [0.55, 0.50, 0.86], [0.36, 0.72, 0.80], [0.82, 0.55, 0.62], [0.52, 0.66, 0.46],
+  ];
+
+  applyPalette() {
+    const C = new Float32Array(this.count * 3);
+    for (let p = 0; p < this.ranges.length; p++) {
+      const r = this.ranges[p];
+      const c = Viewer.PALETTE[p % Viewer.PALETTE.length];
+      for (let i = r.start; i < r.start + r.count; i++) {
+        C[i * 3] = c[0]; C[i * 3 + 1] = c[1]; C[i * 3 + 2] = c[2];
+      }
+    }
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf.col);
+    gl.bufferData(gl.ARRAY_BUFFER, C, gl.STATIC_DRAW);
+    this.paletteOn = true;
+  }
+
+  restoreColors() {
+    if (!this.fileColors || !this.paletteOn) return;
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf.col);
+    gl.bufferData(gl.ARRAY_BUFFER, this.fileColors, gl.STATIC_DRAW);
+    this.paletteOn = false;
+  }
+
+  updateHud() {
+    const h = this.header;
+    const ext = [h.bboxMax[0]-h.bboxMin[0], h.bboxMax[1]-h.bboxMin[1], h.bboxMax[2]-h.bboxMin[2]];
+    document.getElementById("info").innerHTML =
+      `<b>${escapeHtml(h.name)}</b><br>` +
+      `<div class="row"><span><span class="k">格式</span> ${escapeHtml(h.format)}</span>` +
+      `<span><span class="k">三角</span> ${h.triangles.toLocaleString()}</span>` +
+      `<span><span class="k">顶点</span> ${h.vertices.toLocaleString()}</span></div>` +
+      `<div class="row"><span><span class="k">部件</span> ${h.parts.length}</span>` +
+      `<span><span class="k">尺寸</span> ${ext.map(x => x.toFixed(1)).join(" × ")} mm</span></div>`;
+  }
+
+  bindInput() {
+    const c = this.canvas;
+    let drag = null;
+    c.addEventListener("mousedown", ev => {
+      drag = { x: ev.clientX, y: ev.clientY, theta: this.cam.theta, phi: this.cam.phi, target: [...this.cam.target], button: ev.button };
+      c.classList.add("dragging");
+      ev.preventDefault();
+    });
+    window.addEventListener("mousemove", ev => {
+      if (!drag) return;
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if (drag.button === 0) {
+        this.cam.theta = drag.theta - dx * 0.008;
+        this.cam.phi = Math.min(Math.PI - 0.05, Math.max(0.05, drag.phi - dy * 0.008));
+      } else {
+        const s = this.cam.dist * 0.0016;
+        const b = this.basis || { x: [1,0,0], y: [0,1,0] };
+        this.cam.target = [
+          drag.target[0] - (b.x[0]*dx - b.y[0]*dy) * s,
+          drag.target[1] - (b.x[1]*dx - b.y[1]*dy) * s,
+          drag.target[2] - (b.x[2]*dx - b.y[2]*dy) * s,
+        ];
+      }
+      this.requestDraw();
+    });
+    window.addEventListener("mouseup", () => { drag = null; c.classList.remove("dragging"); });
+    c.addEventListener("contextmenu", ev => ev.preventDefault());
+    c.addEventListener("wheel", ev => {
+      ev.preventDefault();
+      const radius = this.frame ? this.frame.radius : 1;
+      const factor = ev.deltaY > 0 ? 1.09 : 1 / 1.09;
+      // Orthographic has no near plane, so allow going almost arbitrarily deep.
+      const minDist = radius * (this.projection === "ortho" ? 0.0008 : 0.01);
+      this.cam.dist = Math.max(minDist, Math.min(radius * 60, this.cam.dist * factor));
+      this.requestDraw();
+    }, { passive: false });
+    c.addEventListener("dblclick", () => this.reset());
+  }
+
+  loop() {
+    this.raf = null;
+    if (!this.auto) return;
+    this.cam.theta += 0.006;
+    this.draw();
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  setAuto(on) {
+    this.auto = !!on;
+    if (this.auto && !this.raf) this.raf = requestAnimationFrame(this.loop);
+    if (!this.auto && this.raf) { cancelAnimationFrame(this.raf); this.raf = null; }
+    if (!this.auto) this.requestDraw();
+    return this.auto;
+  }
+
+  // Draw on demand (rAF is throttled for background windows), but coalesce
+  // bursts: dragging fires mousemove far faster than the screen refreshes.
+  requestDraw() {
+    this.needsDraw = true;
+    if (!this.count) return;
+    const now = performance.now();
+    if (now - (this.lastDraw || 0) < 8) {
+      if (!this.drawTimer) {
+        this.drawTimer = setTimeout(() => {
+          this.drawTimer = null;
+          if (this.needsDraw && !this.auto) { this.draw(); this.needsDraw = false; }
+        }, 8);
+      }
+      return;
+    }
+    this.lastDraw = now;
+    this.draw();
+    this.needsDraw = false;
+  }
+
+  draw() {
+    const gl = this.gl, c = this.canvas;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(c.clientWidth * dpr));
+    const h = Math.max(1, Math.round(c.clientHeight * dpr));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+
+    gl.viewport(0, 0, c.width, c.height);
+    const clear = this.clearColor || Viewer.BACKGROUNDS.deep.clear;
+    gl.clearColor(clear[0], clear[1], clear[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    if (!this.count) return;
+
+    const { theta, phi, dist, target, fov } = this.cam;
+    const eye = [
+      target[0] + dist * Math.sin(phi) * Math.cos(theta),
+      target[1] + dist * Math.sin(phi) * Math.sin(theta),
+      target[2] + dist * Math.cos(phi),
+    ];
+    const z = norm(sub(eye, target));
+    const x = norm(cross([0,0,1], z));
+    const y = cross(z, x);
+    this.basis = { x, y };
+
+    const aspect = c.width / c.height;
+    const radius = this.frame ? this.frame.radius : 1;
+    let proj;
+    if (this.projection === "ortho") {
+      // Same apparent size as perspective at the same distance, but with no
+      // near-plane clipping, so zooming all the way in stays usable.
+      const halfHeight = Math.max(dist * Math.tan(fov / 2), radius * 1e-4);
+      const range = Math.max(radius * 6, dist * 4);
+      proj = ortho(halfHeight, aspect, -range, range);
+    } else {
+      const near = Math.max(dist * 0.008, radius * 0.0008);
+      proj = perspective(fov, aspect, near, dist + radius * 4);
+    }
+    const view = lookAt(eye, target, [0,0,1]);
+    this.viewMatrix = view;
+    const mvp = mul(proj, view);
+
+    gl.useProgram(this.program);
+    gl.uniformMatrix4fv(this.loc.uMVP, false, mvp);
+    if (!this.identity3) this.identity3 = new Float32Array([1,0,0,0,1,0,0,0,1]);
+    gl.uniformMatrix3fv(this.loc.uNM, false, this.identity3);
+    gl.uniform1f(this.loc.uEdge, this.wire ? 1 : 0);
+    const edge = this.edgeColor || Viewer.BACKGROUNDS.deep.edge;
+    gl.uniform3f(this.loc.uEdgeColor, edge[0], edge[1], edge[2]);
+    gl.uniform1i(this.loc.uColorMode, this.colorMode);
+    gl.uniform3f(this.loc.uBase, 0.66, 0.70, 0.76);
+    if (this.loc.uEye) gl.uniform3f(this.loc.uEye, eye[0], eye[1], eye[2]);
+
+    const bind = (buffer, loc, type, normalized) => {
+      if (loc < 0) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 3, type, normalized, 0, 0);
+    };
+    bind(this.buf.pos, this.loc.aPos, gl.FLOAT, false);
+    bind(this.buf.col, this.loc.aCol, gl.UNSIGNED_BYTE, true);
+    bind(this.buf.nor, this.loc.aNor, gl.BYTE, true);
+    if (this.loc.aBary >= 0 && this.isGL2) gl.disableVertexAttribArray(this.loc.aBary);
+
+    // One draw call when nothing is hidden; only split when parts are toggled.
+    let allVisible = true;
+    for (let i = 0; i < this.parts.length; i++) {
+      if (!this.parts[i]) { allVisible = false; break; }
+    }
+    if (allVisible) {
+      gl.drawArrays(gl.TRIANGLES, 0, this.count);
+    } else {
+      for (let i = 0; i < this.ranges.length; i++) {
+        if (!this.parts[i]) continue;
+        const r = this.ranges[i];
+        if (r.count > 0) gl.drawArrays(gl.TRIANGLES, r.start, r.count);
+      }
+    }
+
+    if (this.box && this.frame) {
+      gl.uniform1i(this.loc.uColorMode, 0);
+      gl.uniform3f(this.loc.uBase, 0.31, 0.55, 1.0);
+      gl.uniform1f(this.loc.uEdge, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buf.box);
+      gl.enableVertexAttribArray(this.loc.aPos);
+      gl.vertexAttribPointer(this.loc.aPos, 3, gl.FLOAT, false, 0, 0);
+      if (this.loc.aNor >= 0) { gl.disableVertexAttribArray(this.loc.aNor); gl.vertexAttrib3f(this.loc.aNor, 0, 0, 1); }
+      if (this.loc.aBary >= 0) { gl.disableVertexAttribArray(this.loc.aBary); gl.vertexAttrib3f(this.loc.aBary, 1, 1, 1); }
+      if (this.loc.aCol >= 0) gl.vertexAttrib3f(this.loc.aCol, 1, 1, 1);
+      gl.drawArrays(gl.LINES, 0, 24);
+    }
+
+    this.syncAxis();
+  }
+
+  syncAxis() {
+    const v = this.viewMatrix;
+    if (!v) return;
+    const axes = [[1,0,0], [0,1,0], [0,0,1]];
+    const ids = [["ax","tx"], ["ay","ty"], ["az","tz"]];
+    axes.forEach((a, i) => {
+      const px = v[0]*a[0] + v[4]*a[1] + v[8]*a[2];
+      const py = -(v[1]*a[0] + v[5]*a[1] + v[9]*a[2]);
+      const line = document.getElementById(ids[i][0]);
+      const text = document.getElementById(ids[i][1]);
+      line.setAttribute("x2", (px * 26).toFixed(1));
+      line.setAttribute("y2", (py * 26).toFixed(1));
+      text.setAttribute("x", (px * 31 + 2).toFixed(1));
+      text.setAttribute("y", (py * 31 + 3).toFixed(1));
+    });
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+}
+
+/* ============================== boot ================================ */
+let viewer = null;
+try {
+  viewer = new Viewer(document.getElementById("gl"));
+  window.viewer = viewer;
+} catch (e) {
+  showError(e.message);
+}
+
+window.loadModel = url => viewer && viewer.load(url);
+window.setView = name => viewer && viewer.setView(name);
+window.reset = () => viewer && viewer.reset();
+window.toggleWire = () => { if (!viewer) return; viewer.wire = !viewer.wire; viewer.requestDraw(); };
+window.toggleBox = () => { if (!viewer) return; viewer.box = !viewer.box; viewer.requestDraw(); };
+window.toggleAuto = () => viewer && viewer.setAuto(!viewer.auto);
+window.setProjection = mode => {
+  if (!viewer) return;
+  viewer.projection = mode === "perspective" ? "perspective" : "ortho";
+  viewer.requestDraw();
+};
+window.toggleProjection = () => {
+  if (!viewer) return;
+  viewer.projection = viewer.projection === "ortho" ? "perspective" : "ortho";
+  viewer.requestDraw();
+  return viewer.projection;
+};
+window.setBackground = name => viewer && viewer.setBackground(name);
+window.setColor = mode => {
+  if (!viewer) return;
+  if (mode === "part") {
+    viewer.applyPalette();
+    viewer.colorMode = 1;
+  } else {
+    viewer.restoreColors();
+    viewer.colorMode = mode === "flat" ? 0 : mode === "normal" ? 2 : 1;
+  }
+  viewer.requestDraw();
+};
+window.setPartsVisible = (indices, visible) => {
+  if (!viewer || !Array.isArray(indices)) return;
+  for (const index of indices) viewer.parts[index] = !!visible;
+  viewer.requestDraw();
+};
+window.setPartVisible = (index, visible) => {
+  if (!viewer || !viewer.parts) return;
+  viewer.parts[index] = !!visible;
+  viewer.requestDraw();
+};
+
+window.addEventListener("error", e => notify({ type: "error", message: "JS: " + e.message + " @" + e.filename + ":" + e.lineno }));
+notify({ type: "ready" });
+</script>
+</body>
+</html>

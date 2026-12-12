@@ -1,0 +1,1241 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TxViewer · 多格式查看器</title>
+<style>
+  :root{
+    --bg:#0a0d14; --panel:#0e131c; --panel-2:#131926; --panel-3:#18202f;
+    --line:#212a3a; --line-soft:#1a2231;
+    --text:#d7dee9; --text-2:#a8b3c4; --dim:#6f7b8d;
+    --accent:#4f8cff; --accent-2:#7aa2ff; --accent-dim:#2a4a86;
+    --ok:#3fb950; --warn:#d29922; --err:#f85149; --purple:#a371f7;
+    --shadow:0 12px 32px rgba(0,0,0,.45);
+    --radius:10px;
+    --mono:"JetBrains Mono","Cascadia Code",Consolas,"SF Mono",monospace;
+    --ui:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+  }
+  html[data-theme="light"]{
+    --bg:#f6f8fb; --panel:#ffffff; --panel-2:#f2f5f9; --panel-3:#e9eef6;
+    --line:#dde4ee; --line-soft:#e8edf4;
+    --text:#1a2230; --text-2:#4a5566; --dim:#8792a3;
+    --accent:#2563eb; --accent-2:#1d4ed8; --accent-dim:#c7d8f8;
+    --shadow:0 10px 28px rgba(20,40,80,.10);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--text); font-family:var(--ui);
+    font-size:13px; overflow:hidden; -webkit-font-smoothing:antialiased;
+  }
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px;border:2px solid var(--bg)}
+  ::-webkit-scrollbar-thumb:hover{background:var(--dim)}
+
+  #app{display:grid;grid-template-columns:264px minmax(0,1fr) 280px;height:100vh}
+  #app.no-inspector{grid-template-columns:264px minmax(0,1fr) 0}
+  #app.no-sidebar{grid-template-columns:0 minmax(0,1fr) 280px}
+  #app.no-sidebar.no-inspector{grid-template-columns:0 minmax(0,1fr) 0}
+
+  /* ---------- sidebar ---------- */
+  #sidebar{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0;overflow:hidden}
+  .brand{display:flex;align-items:center;gap:9px;padding:13px 14px 11px}
+  .logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,var(--accent),var(--purple));display:grid;place-items:center;flex:none;box-shadow:0 2px 10px rgba(79,140,255,.35)}
+  .logo svg{width:14px;height:14px}
+  .brand b{font-size:13.5px;letter-spacing:.2px}
+  .brand span{font-size:10px;color:var(--dim);letter-spacing:.6px;text-transform:uppercase}
+  .search{padding:0 12px 10px}
+  .search input{
+    width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;
+    color:var(--text);padding:7px 10px 7px 28px;font-size:12px;font-family:var(--ui);outline:none;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%236f7b8d' stroke-width='2.4'><circle cx='11' cy='11' r='7'/><path d='M20 20l-4-4'/></svg>");
+    background-repeat:no-repeat;background-position:9px center;
+  }
+  .search input:focus{border-color:var(--accent-dim);background-color:var(--panel-3)}
+  .search input::placeholder{color:var(--dim)}
+  #tree{flex:1;overflow:auto;padding:2px 6px 16px;font-size:12.5px}
+  .row{display:flex;align-items:center;gap:6px;padding:4px 7px;border-radius:6px;cursor:pointer;white-space:nowrap;position:relative}
+  .row:hover{background:var(--panel-2)}
+  .row.active{background:var(--accent-dim);color:#fff}
+  html[data-theme="light"] .row.active{color:#0b2a6b}
+  .row .tw{width:12px;height:12px;flex:none;display:grid;place-items:center;color:var(--dim);transition:transform .12s}
+  .row.open .tw{transform:rotate(90deg)}
+  .row .ic{width:14px;height:14px;flex:none;opacity:.85}
+  .row .nm{overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+  .row .sz{font-size:10px;color:var(--dim);font-variant-numeric:tabular-nums;flex:none}
+  .row.active .sz{color:rgba(255,255,255,.65)}
+  .kids{padding-left:11px;border-left:1px solid var(--line-soft);margin-left:9px}
+  .sidebar-foot{border-top:1px solid var(--line);padding:8px 12px;display:flex;gap:8px;align-items:center;color:var(--dim);font-size:10.5px}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 7px var(--ok)}
+
+  /* ---------- main ---------- */
+  main{display:flex;flex-direction:column;min-width:0;overflow:hidden;background:var(--bg)}
+  #toolbar{height:46px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+  .iconbtn{width:28px;height:28px;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--text-2);display:grid;place-items:center;cursor:pointer;flex:none}
+  .iconbtn:hover{background:var(--panel-3);color:var(--text)}
+  .iconbtn.on{background:var(--accent-dim);color:#fff;border-color:var(--accent)}
+  html[data-theme="light"] .iconbtn.on{color:#0b2a6b}
+  .iconbtn svg{width:15px;height:15px}
+  .crumbs{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-2);font-size:12px;font-family:var(--mono)}
+  .crumbs b{color:var(--text);font-weight:600}
+  .chip{font-size:10px;padding:2.5px 7px;border-radius:20px;background:var(--panel-3);color:var(--text-2);border:1px solid var(--line);white-space:nowrap}
+  .chip.blue{background:rgba(79,140,255,.12);color:var(--accent-2);border-color:rgba(79,140,255,.3)}
+  #stage{flex:1;position:relative;overflow:hidden;min-height:0}
+
+  /* ---------- inspector ---------- */
+  #inspector{background:var(--panel);border-left:1px solid var(--line);overflow:auto;min-width:0}
+  #app.no-inspector #inspector{display:none}
+  .ins-head{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
+  .ins-head span{font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--dim)}
+  .ins-body{padding:12px 14px 24px}
+  .kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:11.5px;border-bottom:1px dashed var(--line-soft)}
+  .kv:last-child{border-bottom:none}
+  .kv .k{color:var(--dim);flex:none}
+  .kv .v{color:var(--text);text-align:right;word-break:break-all;font-family:var(--mono);font-size:11px}
+  .sect{margin:16px 0 8px;font-size:10px;letter-spacing:.8px;text-transform:uppercase;color:var(--dim);display:flex;align-items:center;gap:6px}
+  .sect::after{content:"";flex:1;height:1px;background:var(--line-soft)}
+  .warnbox{background:rgba(210,153,34,.09);border:1px solid rgba(210,153,34,.28);color:var(--warn);border-radius:8px;padding:8px 10px;font-size:11px;line-height:1.5;margin-top:8px}
+  .errbox{background:rgba(248,81,73,.08);border:1px solid rgba(248,81,73,.3);color:var(--err);border-radius:8px;padding:10px;font-size:11.5px;line-height:1.55}
+
+  /* ---------- empty / welcome ---------- */
+  .welcome{position:absolute;inset:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:36px 40px}
+  .welcome-in{max-width:700px;width:100%}
+  .welcome h1{font-size:25px;font-weight:650;letter-spacing:-.3px;margin-bottom:8px}
+  .welcome h1 em{font-style:normal;background:linear-gradient(100deg,var(--accent),var(--purple));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .welcome p{color:var(--text-2);font-size:13px;line-height:1.7;margin-bottom:24px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 13px}
+  .card .t{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;margin-bottom:5px}
+  .card .t i{width:7px;height:7px;border-radius:2px;display:block}
+  .card .d{font-size:11px;color:var(--dim);line-height:1.5}
+  .card .x{font-family:var(--mono);font-size:10px;color:var(--text-2);margin-top:6px;opacity:.8}
+
+  /* ---------- text ---------- */
+  .code-wrap{height:100%;overflow:auto;background:var(--bg)}
+  .code{display:flex;font-family:var(--mono);font-size:12px;line-height:1.62;min-height:100%}
+  .gutter{flex:none;text-align:right;padding:12px 10px 40px 14px;color:var(--dim);user-select:none;font-variant-numeric:tabular-nums;background:var(--panel);border-right:1px solid var(--line-soft);position:sticky;left:0;z-index:2;white-space:pre}
+  .code-body{padding:12px 18px 40px;white-space:pre;flex:1;tab-size:4}
+  .tk-key{color:#c792ea}.tk-str{color:#a5d6a7}.tk-num{color:#f78c6c}
+  .tk-com{color:#5f6d7e;font-style:italic}.tk-fn{color:#82aaff}.tk-type{color:#ffcb6b}
+  html[data-theme="light"] .tk-key{color:#8b3ec4}
+  html[data-theme="light"] .tk-str{color:#1a7f37}
+  html[data-theme="light"] .tk-num{color:#b3541e}
+  html[data-theme="light"] .tk-com{color:#8a94a3}
+  html[data-theme="light"] .tk-fn{color:#1d4ed8}
+  html[data-theme="light"] .tk-type{color:#9a6700}
+
+  /* ---------- json ---------- */
+  .json-wrap{height:100%;overflow:auto;padding:14px 18px 40px;font-family:var(--mono);font-size:12px;line-height:1.65}
+  .jnode{margin-left:14px;border-left:1px solid var(--line-soft);padding-left:8px}
+  .jrow{display:flex;gap:5px;align-items:baseline;white-space:nowrap}
+  .jkey{color:var(--accent-2)}.jstr{color:#a5d6a7}.jnum{color:#f78c6c}
+  .jbool{color:var(--purple)}.jnull{color:var(--dim)}
+  .jtoggle{cursor:pointer;color:var(--dim);user-select:none;width:10px;display:inline-block}
+  .jmeta{color:var(--dim);font-size:10.5px}
+
+  /* ---------- table ---------- */
+  .table-wrap{height:100%;overflow:auto;background:var(--bg)}
+  table.csv{border-collapse:separate;border-spacing:0;font-family:var(--mono);font-size:11.5px;white-space:nowrap}
+  table.csv th{position:sticky;top:0;background:var(--panel-2);color:var(--text-2);font-weight:600;text-align:left;padding:7px 12px;border-bottom:1px solid var(--line);z-index:3;font-size:11px}
+  table.csv td{padding:4px 12px;border-bottom:1px solid var(--line-soft);color:var(--text)}
+  table.csv tr:hover td{background:var(--panel-2)}
+  table.csv td.idx{color:var(--dim);text-align:right;background:var(--panel);position:sticky;left:0;border-right:1px solid var(--line-soft);font-size:10px}
+  table.csv th.idx{position:sticky;left:0;z-index:4}
+
+  /* ---------- hex ---------- */
+  .hex-wrap{height:100%;overflow:auto;padding:10px 14px 40px;font-family:var(--mono);font-size:11.5px;line-height:1.7;background:var(--bg)}
+  .hrow{display:flex;gap:14px;white-space:pre}
+  .hrow:hover{background:var(--panel-2)}
+  .hrow .off{color:var(--accent-2);opacity:.75;flex:none}
+  .hrow .hx{color:var(--text)}
+  .hrow .asc{color:var(--dim);flex:none}
+  .hrow .hx b{color:var(--text);font-weight:600}
+  .hrow .hx i{color:var(--dim);font-style:normal}
+  .more{text-align:center;padding:14px;color:var(--dim);font-size:11.5px}
+
+  /* ---------- image ---------- */
+  .img-wrap{height:100%;position:relative;overflow:hidden;background:
+    repeating-conic-gradient(var(--panel-2) 0% 25%, var(--panel) 0% 50%) 50%/18px 18px;cursor:grab}
+  .img-wrap.grabbing{cursor:grabbing}
+  .img-wrap img{position:absolute;left:0;top:0;transform-origin:0 0;image-rendering:auto;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+  .img-hud{position:absolute;left:12px;bottom:12px;display:flex;gap:6px;background:rgba(10,13,20,.72);backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font-size:11px;color:var(--text-2);font-family:var(--mono)}
+  html[data-theme="light"] .img-hud{background:rgba(255,255,255,.85)}
+
+  /* ---------- 3D ---------- */
+  .mesh-wrap{position:absolute;inset:0;overflow:hidden}
+  .mesh-wrap canvas{display:block;width:100%;height:100%;cursor:grab}
+  .mesh-wrap canvas.dragging{cursor:grabbing}
+  .mesh-hud{position:absolute;left:12px;top:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+  .hud-card{background:rgba(10,13,20,.72);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:9px;padding:8px 11px;font-size:11px;color:var(--text-2);font-family:var(--mono);line-height:1.65;pointer-events:auto}
+  html[data-theme="light"] .hud-card{background:rgba(255,255,255,.88)}
+  .hud-card b{color:var(--text);font-weight:600}
+  .mesh-tools{position:absolute;left:12px;bottom:12px;display:flex;gap:6px;flex-wrap:wrap;max-width:calc(100% - 24px)}
+  .tbtn{background:rgba(10,13,20,.72);backdrop-filter:blur(10px);border:1px solid var(--line);color:var(--text-2);
+    border-radius:8px;padding:5px 10px;font-size:11px;cursor:pointer;font-family:var(--ui);transition:.12s}
+  html[data-theme="light"] .tbtn:not(.on){background:rgba(255,255,255,.9)}
+  .tbtn:hover{color:var(--text);border-color:var(--accent-dim)}
+  .tbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .axis{position:absolute;right:14px;bottom:14px;width:74px;height:74px;pointer-events:none;opacity:.85}
+  .spinner{position:absolute;inset:0;display:grid;place-items:center;background:rgba(10,13,20,.55);z-index:5;backdrop-filter:blur(2px)}
+  .spinner .ring{width:34px;height:34px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .spinner .lbl{margin-top:12px;color:var(--text-2);font-size:11.5px;font-family:var(--mono)}
+  .empty-stage{height:100%;display:grid;place-items:center;color:var(--dim);font-size:12.5px;text-align:center;line-height:1.8;padding:24px}
+  kbd{background:var(--panel-3);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:1px 5px;font-family:var(--mono);font-size:10.5px;color:var(--text-2)}
+  @media (max-width:1180px){#app{grid-template-columns:230px minmax(0,1fr) 0}#inspector{display:none}}
+  @media (max-width:820px){#app{grid-template-columns:0 minmax(0,1fr) 0}#sidebar{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand">
+      <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></div>
+      <div><b>TxViewer</b><br><span>CGR workspace</span></div>
+    </div>
+    <div class="search"><input id="q" placeholder="搜索文件…" autocomplete="off" spellcheck="false"></div>
+    <div id="tree"></div>
+    <div class="sidebar-foot"><span class="dot"></span><span id="foot-stat">connecting…</span></div>
+  </aside>
+
+  <main>
+    <div id="toolbar">
+      <button class="iconbtn" id="btn-sidebar" title="切换文件树">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <button class="iconbtn" id="btn-back" title="返回上级 (Alt+↑)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="crumbs" id="crumbs">工作区</div>
+      <span class="chip" id="chip-kind" hidden></span>
+      <button class="iconbtn" id="btn-refresh" title="刷新 (F5)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+      </button>
+      <button class="iconbtn" id="btn-theme" title="切换主题">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
+      </button>
+      <button class="iconbtn" id="btn-ins" title="切换信息面板">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.6v.4"/></svg>
+      </button>
+    </div>
+    <div id="stage"></div>
+  </main>
+
+  <aside id="inspector">
+    <div class="ins-head"><span>信息</span><span id="ins-name" style="font-size:11px;color:var(--text-2);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span></div>
+    <div class="ins-body" id="ins-body">
+      <div style="color:var(--dim);font-size:11.5px;line-height:1.7">选择左侧文件查看详情。<br>3D 文件可直接预览。</div>
+    </div>
+  </aside>
+</div>
+
+<script>
+"use strict";
+/* ============================== state ============================== */
+const S = {
+  root: "", current: null, currentKind: null, expanded: new Set(),
+  dirCache: new Map(), sidebarOn: true, inspectorOn: true,
+  imgList: [], imgIndex: -1, mesh: null, autoRotate: false,
+  shade: "solid", colour: "auto", showBox: false, showWire: false,
+};
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtSize = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
+const api = (p, q = {}) => fetch(p + "?" + new URLSearchParams(q)).then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(new Error(e.error || r.statusText))));
+
+/* ============================== icons ============================== */
+const ICON = {
+  dir: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#e3b341" stroke-width="1.9" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>',
+  mesh: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#a371f7" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>',
+  image: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#3fb950" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5-9 9"/></svg>',
+  text: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#4f8cff" stroke-width="1.8" stroke-linecap="round"><path d="M5 4h9l5 5v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M14 4v5h5M8 13h7M8 17h5"/></svg>',
+  table: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#d29922" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10M15 10v10"/></svg>',
+  binary: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#6f7b8d" stroke-width="1.8" stroke-linecap="round"><path d="M8 6L3 12l5 6M16 6l5 6-5 6"/></svg>',
+};
+const iconFor = e => e.dir ? ICON.dir : (ICON[e.kind] || ICON.binary);
+
+/* ============================== tree ============================== */
+const treeEl = $("#tree");
+
+async function loadTree(path) {
+  const data = await api("/api/tree", { path });
+  S.dirCache.set(path, data.entries);
+  return data;
+}
+
+function renderRoot(entries) {
+  treeEl.innerHTML = "";
+  for (const e of entries) treeEl.appendChild(treeRow(e, 0));
+}
+
+function treeRow(entry, depth) {
+  const row = el("div", "row");
+  row.dataset.path = entry.path;
+  row.dataset.dir = entry.dir ? "1" : "0";
+  row.__entry = entry; row.__depth = depth;
+  row.style.paddingLeft = (6 + depth * 11) + "px";
+  row.innerHTML = `${entry.dir ? '<span class="tw"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg></span>' : '<span class="tw"></span>'}
+    ${iconFor(entry)}<span class="nm" title="${esc(entry.name)}">${esc(entry.name)}</span>
+    <span class="sz">${entry.dir ? (entry.children || "") : entry.sizeText}</span>`;
+  row.onclick = ev => { ev.stopPropagation(); entry.dir ? toggleDir(row, entry, depth) : openFile(entry); };
+  return row;
+}
+
+async function toggleDir(row, entry, depth) {
+  const kids = row.nextElementSibling;
+  if (row.classList.contains("open")) {
+    row.classList.remove("open");
+    if (kids && kids.classList.contains("kids")) kids.remove();
+    return;
+  }
+  row.classList.add("open");
+  const box = el("div", "kids");
+  row.after(box);
+  let entries = S.dirCache.get(entry.path);
+  if (!entries) { box.innerHTML = '<div class="row" style="color:var(--dim)">加载中…</div>'; entries = (await loadTree(entry.path)).entries; }
+  box.innerHTML = "";
+  if (!entries.length) box.innerHTML = '<div class="row" style="color:var(--dim)">空目录</div>';
+  for (const e of entries) box.appendChild(treeRow(e, depth + 1));
+}
+
+function markActive(path) {
+  treeEl.querySelectorAll(".row.active").forEach(n => n.classList.remove("active"));
+  const node = treeEl.querySelector(`.row[data-path="${CSS.escape(path)}"]`);
+  if (node) node.classList.add("active");
+}
+
+async function revealPath(fullPath) {
+  $("#q").value = "";
+  const data = await loadTree("");
+  renderRoot(data.entries);
+  const parts = fullPath.split("/").filter(Boolean);
+  let prefix = "", scope = treeEl;
+  for (let i = 0; i < parts.length; i++) {
+    prefix = prefix ? prefix + "/" + parts[i] : parts[i];
+    const node = scope.querySelector(`.row[data-path="${CSS.escape(prefix)}"]`);
+    if (!node) return;
+    if (node.dataset.dir === "1" && i < parts.length - 1) {
+      if (!node.classList.contains("open")) await toggleDir(node, node.__entry, node.__depth);
+      scope = node.nextElementSibling || scope;
+    } else {
+      node.scrollIntoView({ block: "center" });
+      node.classList.add("active");
+    }
+  }
+}
+
+/* ============================== search ============================== */
+let searchTimer = null;
+$("#q").addEventListener("input", ev => {
+  clearTimeout(searchTimer);
+  const q = ev.target.value.trim();
+  searchTimer = setTimeout(async () => {
+    if (q.length < 2) { const d = await loadTree(""); renderRoot(d.entries); return; }
+    treeEl.innerHTML = '<div class="row" style="color:var(--dim)">搜索中…</div>';
+    try {
+      const d = await api("/api/search", { q });
+      treeEl.innerHTML = "";
+      if (!d.results.length) { treeEl.innerHTML = '<div class="row" style="color:var(--dim)">没有匹配项</div>'; return; }
+      const head = el("div", "row", `<span class="nm" style="color:var(--dim);font-size:10.5px">${d.results.length} 个结果</span>`);
+      head.style.cursor = "default"; treeEl.appendChild(head);
+      for (const r of d.results) {
+        const row = el("div", "row");
+        row.innerHTML = `${iconFor(r)}<span class="nm" title="${esc(r.path)}">${esc(r.name)}</span><span class="sz">${r.sizeText}</span>`;
+        row.title = r.path;
+        row.onclick = () => openFile(r);
+        treeEl.appendChild(row);
+      }
+    } catch (e) { treeEl.innerHTML = `<div class="row" style="color:var(--err)">${esc(e.message)}</div>`; }
+  }, 260);
+});
+
+/* ============================== inspector ============================== */
+function setInspector(title, rows, extraHtml = "") {
+  $("#ins-name").textContent = title || "";
+  const body = $("#ins-body");
+  body.innerHTML = rows.map(([k, v]) => `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("") + extraHtml;
+}
+const fmtTime = t => new Date(t * 1000).toLocaleString("zh-CN", { hour12: false });
+
+/* ============================== dispatcher ============================== */
+async function openFile(entry) {
+  const path = entry.path;
+  S.current = entry;
+  if (window.__viewer) { window.__viewer.stop(); window.__viewer = null; }
+  if (location.hash.slice(1) !== encodeURIComponent(path)) {
+    history.replaceState(null, "", "#" + encodeURIComponent(path));
+  }
+  markActive(path);
+  $("#crumbs").innerHTML = `<b>${esc(entry.name)}</b> <span style="color:var(--dim)">· ${esc(path)}</span>`;
+  const chip = $("#chip-kind");
+  chip.hidden = false;
+  chip.className = "chip blue";
+  const stage = $("#stage");
+  stage.innerHTML = '<div class="spinner"><div style="text-align:center"><div class="ring" style="margin:0 auto"></div><div class="lbl">读取中…</div></div></div>';
+
+  const kind = entry.kind || "binary";
+  S.currentKind = kind;
+  try {
+    const meta = await api("/api/meta", { path });
+    renderInspector(meta);
+    chip.textContent = ({ mesh: "3D 网格", image: "图片", text: "文本", table: "表格", binary: "二进制" })[kind] || kind;
+    if (kind === "image") return viewImage(meta);
+    if (kind === "mesh") return viewMesh(meta);
+    if (kind === "table") return viewTable(meta);
+    if (kind === "text" && meta.suffix === ".json" && meta.size < 12 * 1048576) return viewJsonFile(meta);
+    if (kind === "text") return viewText(meta);
+    return viewHex(meta);
+  } catch (e) {
+    stage.innerHTML = `<div class="empty-stage"><div><div class="errbox" style="max-width:460px;text-align:left">${esc(e.message)}</div></div></div>`;
+  }
+}
+
+async function viewJsonFile(meta) {
+  const d = await api("/api/text", { path: meta.path, offset: 0, limit: 12 * 1048576 });
+  let value;
+  try { value = JSON.parse(d.text); }
+  catch (_) { return viewText(meta); }
+  const wrap = el("div", "json-wrap");
+  wrap.appendChild(jsonNode("", value, 0));
+  $("#stage").innerHTML = ""; $("#stage").appendChild(wrap);
+  const nodes = (d.text.match(/[:{[]/g) || []).length;
+  setInspector(meta.name, [
+    ["大小", meta.sizeText], ["编码", d.encoding], ["结构", Array.isArray(value) ? `数组 · ${value.length} 项` : `对象 · ${Object.keys(value).length} 键`],
+    ["修改时间", fmtTime(meta.mtime)],
+  ], meta.sha256 ? `<div class="sect">SHA-256</div><div style="font-family:var(--mono);font-size:9.5px;color:var(--dim);word-break:break-all;line-height:1.5">${esc(meta.sha256)}</div>` : "");
+}
+
+function renderInspector(meta) {
+  const rows = [
+    ["大小", meta.sizeText],
+    ["类型", meta.suffix || "—"],
+    ["修改时间", fmtTime(meta.mtime)],
+  ];
+  if (meta.sha256) rows.push(["SHA-256", meta.sha256.slice(0, 24) + "…"]);
+  let extra = "";
+  if (meta.kind === "mesh" && !meta.meshSupported) {
+    extra = `<div class="warnbox">该格式没有内置解码器：${esc(meta.suffix)}。可用十六进制视图检查容器结构。</div>`;
+  }
+  setInspector(meta.name, rows, extra);
+}
+
+/* ============================== text ============================== */
+const KEYWORDS = {
+  python: "def class return if elif else for while import from as with try except finally raise yield lambda pass break continue and or not in is None True False async await global nonlocal assert del print",
+  csharp: "using namespace class struct interface public private protected internal static readonly const void int string double float bool var new return if else for foreach while switch case break continue try catch finally throw null true false this base override virtual abstract async await get set partial out ref in params enum delegate event",
+  javascript: "const let var function return if else for while class new async await import export from default try catch finally throw typeof instanceof null undefined true false this",
+  powershell: "param function if else foreach while try catch finally throw return $true $false",
+  sql: "select from where join left right inner outer on group by order having insert into values update set delete create table index view as and or not null",
+  c: "int char float double void struct union enum typedef static const return if else for while switch case break continue sizeof unsigned signed long short",
+};
+KEYWORDS.cpp = KEYWORDS.c;
+
+function highlight(code, lang) {
+  const esc2 = esc(code);
+  const kw = (KEYWORDS[lang] || "").split(/\s+/).filter(Boolean);
+  const kwSet = new Set(kw);
+  const out = [];
+  let i = 0;
+  const n = esc2.length;
+  while (i < n) {
+    const ch = esc2[i];
+    // comments
+    if (esc2.startsWith("&lt;!--", i)) { const e = esc2.indexOf("--&gt;", i); const end = e < 0 ? n : e + 4; out.push(['com', esc2.slice(i, end)]); i = end; continue; }
+    if ((lang === "python" || lang === "shell" || lang === "yaml" || lang === "powershell") && ch === "#") {
+      let e = esc2.indexOf("\n", i); if (e < 0) e = n; out.push(['com', esc2.slice(i, e)]); i = e; continue;
+    }
+    if (ch === "/" && esc2[i + 1] === "/") { let e = esc2.indexOf("\n", i); if (e < 0) e = n; out.push(['com', esc2.slice(i, e)]); i = e; continue; }
+    if (ch === "/" && esc2[i + 1] === "*") { let e = esc2.indexOf("*/", i + 2); e = e < 0 ? n : e + 2; out.push(['com', esc2.slice(i, e)]); i = e; continue; }
+    // strings
+    if (ch === "&" && esc2.startsWith("&quot;", i)) {
+      let j = i + 6;
+      while (j < n && !esc2.startsWith("&quot;", j)) { if (esc2[j] === "\\") j++; j++; }
+      j = Math.min(n, j + 6); out.push(['str', esc2.slice(i, j)]); i = j; continue;
+    }
+    if (esc2.startsWith("&#39;", i)) {
+      let j = i + 5; while (j < n && !esc2.startsWith("&#39;", j)) { if (esc2[j] === "\\") j++; j++; }
+      j = Math.min(n, j + 5); out.push(['str', esc2.slice(i, j)]); i = j; continue;
+    }
+    // numbers
+    if (/[0-9]/.test(ch) && (i === 0 || !/[A-Za-z_$]/.test(esc2[i - 1]))) {
+      let j = i; while (j < n && /[0-9a-fA-FxX._]/.test(esc2[j])) j++;
+      out.push(['num', esc2.slice(i, j)]); i = j; continue;
+    }
+    // identifiers
+    if (/[A-Za-z_$]/.test(ch)) {
+      let j = i; while (j < n && /[A-Za-z0-9_$]/.test(esc2[j])) j++;
+      const word = esc2.slice(i, j);
+      if (kwSet.has(word)) out.push(['key', word]);
+      else if (esc2[j] === "(") out.push(['fn', word]);
+      else if (/^[A-Z]/.test(word)) out.push(['type', word]);
+      else out.push(['', word]);
+      i = j; continue;
+    }
+    out.push(['', ch]); i++;
+  }
+  return out.map(([cls, txt]) => cls ? `<span class="tk-${cls}">${txt}</span>` : txt).join("");
+}
+
+async function viewText(meta) {
+  const d = await api("/api/text", { path: meta.path, offset: 0, limit: 900000 });
+  let text = d.text;
+  let lines = text.split("\n");
+  const MAXLINES = 9000;
+  let clipped = false;
+  if (lines.length > MAXLINES) { lines = lines.slice(0, MAXLINES); clipped = true; }
+
+  const wrap = el("div", "code-wrap");
+  const code = el("div", "code");
+  const gutter = el("div", "gutter");
+  gutter.textContent = lines.map((_, i) => i + 1).join("\n");
+  const body = el("div", "code-body");
+  body.innerHTML = highlight(lines.join("\n"), d.lang || meta.lang || "");
+  code.append(gutter, body);
+  wrap.appendChild(code);
+  if (clipped || d.truncated) {
+    const more = el("div", "more", `已显示前 ${MAXLINES} 行 / 前 ${fmtSize(900000)}，文件共 ${meta.sizeText}`);
+    wrap.appendChild(more);
+  }
+  $("#stage").innerHTML = ""; $("#stage").appendChild(wrap);
+
+  setInspector(meta.name, [
+    ["大小", meta.sizeText], ["编码", d.encoding], ["行数", String(lines.length) + (clipped ? "+" : "")],
+    ["语言", d.lang || meta.suffix || "—"], ["修改时间", fmtTime(meta.mtime)],
+  ], meta.sha256 ? `<div class="kv"><span class="k">SHA-256</span></div><div style="font-family:var(--mono);font-size:9.5px;color:var(--dim);word-break:break-all;line-height:1.5">${esc(meta.sha256)}</div>` : "");
+}
+
+/* ============================== json ============================== */
+function viewJson(value, meta) {
+  const wrap = el("div", "json-wrap");
+  const root = el("div");
+  root.appendChild(jsonNode("", value, 0));
+  wrap.appendChild(root);
+  $("#stage").innerHTML = ""; $("#stage").appendChild(wrap);
+}
+
+function jsonNode(key, value, depth) {
+  const line = el("div");
+  const isObj = value && typeof value === "object";
+  if (!isObj) {
+    const cls = typeof value === "string" ? "jstr" : typeof value === "number" ? "jnum" : typeof value === "boolean" ? "jbool" : "jnull";
+    const shown = typeof value === "string" ? `"${esc(value.length > 400 ? value.slice(0, 400) + "…" : value)}"` : String(value);
+    line.innerHTML = `<div class="jrow"><span class="jtoggle"></span>${key !== "" ? `<span class="jkey">${esc(key)}</span><span style="color:var(--dim)">:</span>` : ""}<span class="${cls}">${shown}</span></div>`;
+    return line;
+  }
+  const entries = Array.isArray(value) ? value.map((v, i) => [i, v]) : Object.entries(value);
+  const box = el("div", "jnode");
+  box.style.display = "none";
+  const head = el("div", "jrow");
+  const open = Array.isArray(value) ? "[" : "{", close = Array.isArray(value) ? "]" : "}";
+  head.innerHTML = `<span class="jtoggle">▸</span>${key !== "" ? `<span class="jkey">${esc(key)}</span><span style="color:var(--dim)">:</span>` : ""}<span style="color:var(--dim)">${open}</span><span class="jmeta">${entries.length} ${Array.isArray(value) ? "items" : "keys"}</span><span style="color:var(--dim)">${close}</span>`;
+  const toggle = head.querySelector(".jtoggle");
+  head.style.cursor = "pointer";
+  head.onclick = () => {
+    const shown = box.style.display !== "none";
+    box.style.display = shown ? "none" : "block";
+    toggle.textContent = shown ? "▸" : "▾";
+  };
+  if (depth < 2 && entries.length < 60) { box.style.display = "block"; toggle.textContent = "▾"; }
+  for (const [k, v] of entries) box.appendChild(jsonNode(String(k), v, depth + 1));
+  line.appendChild(head); line.appendChild(box);
+  return line;
+}
+
+/* ============================== table ============================== */
+async function viewTable(meta) {
+  const d = await api("/api/csv", { path: meta.path, offset: 0, limit: 400 });
+  const wrap = el("div", "table-wrap");
+  const table = el("table", "csv");
+  const thead = el("thead"), htr = el("tr");
+  htr.innerHTML = `<th class="idx">#</th>` + d.columns.map(c => `<th>${esc(c)}</th>`).join("");
+  thead.appendChild(htr); table.appendChild(thead);
+  const tbody = el("tbody");
+  d.rows.forEach((row, i) => {
+    const tr = el("tr");
+    tr.innerHTML = `<td class="idx">${i + 1}</td>` + d.columns.map((_, k) => `<td>${esc(row[k] ?? "")}</td>`).join("");
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody); wrap.appendChild(table);
+  if (d.hasMore) wrap.appendChild(el("div", "more", `显示前 ${d.rows.length} 行 · 继续滚动请用命令行或表格工具打开`));
+  $("#stage").innerHTML = ""; $("#stage").appendChild(wrap);
+  setInspector(meta.name, [["大小", meta.sizeText], ["列数", String(d.columns.length)],
+    ["已载入行", String(d.rows.length)], ["修改时间", fmtTime(meta.mtime)]]);
+}
+
+/* ============================== hex ============================== */
+async function viewHex(meta) {
+  const d = await api("/api/hex", { path: meta.path, offset: 0, count: 32768 });
+  const wrap = el("div", "hex-wrap");
+  wrap.innerHTML = d.rows.map(r => {
+    const bytes = r.hex.split(" ");
+    const mid = bytes.slice(0, 8).join(" ") + "  " + bytes.slice(8).join(" ");
+    return `<div class="hrow"><span class="off">${r.offset.toString(16).padStart(8, "0")}</span><span class="hx">${mid}</span><span class="asc">${esc(r.ascii)}</span></div>`;
+  }).join("");
+  if (d.truncated) wrap.appendChild(el("div", "more", `已显示 ${fmtSize(32768)} / ${meta.sizeText}`));
+  $("#stage").innerHTML = ""; $("#stage").appendChild(wrap);
+  setInspector(meta.name, [["大小", meta.sizeText], ["类型", "二进制"], ["修改时间", fmtTime(meta.mtime)],
+    ["前 4 字节", d.rows[0] ? d.rows[0].hex.slice(0, 11) : "—"]]);
+}
+
+/* ============================== image ============================== */
+async function viewImage(meta) {
+  const stage = $("#stage");
+  stage.innerHTML = "";
+  const wrap = el("div", "img-wrap");
+  const img = new Image();
+  img.src = `/api/raw?path=${encodeURIComponent(meta.path)}&t=${Date.now()}`;
+  wrap.appendChild(img);
+  const hud = el("div", "img-hud");
+  wrap.appendChild(hud);
+  stage.appendChild(wrap);
+
+  let scale = 1, tx = 0, ty = 0, fit = 1, natural = [0, 0];
+  const apply = () => {
+    img.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`;
+    hud.textContent = `${natural[0]}×${natural[1]}  ·  ${(scale * 100).toFixed(0)}%`;
+  };
+  const fitView = () => {
+    const W = wrap.clientWidth, H = wrap.clientHeight;
+    fit = Math.min(W / natural[0], H / natural[1], 1);
+    scale = fit;
+    tx = (W - natural[0] * scale) / 2;
+    ty = (H - natural[1] * scale) / 2;
+    apply();
+  };
+  img.onload = () => {
+    natural = [img.naturalWidth, img.naturalHeight]; fitView();
+    const cells = $("#ins-body").querySelectorAll(".kv .v");
+    if (cells[0]) cells[0].textContent = `${natural[0]} × ${natural[1]}`;
+  };
+  img.onerror = () => { wrap.innerHTML = '<div class="empty-stage">无法解码该图片</div>'; };
+
+  wrap.addEventListener("wheel", ev => {
+    ev.preventDefault();
+    const rect = wrap.getBoundingClientRect();
+    const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    const next = Math.min(40, Math.max(0.03, scale * (ev.deltaY < 0 ? 1.12 : 1 / 1.12)));
+    tx = mx - (mx - tx) * (next / scale);
+    ty = my - (my - ty) * (next / scale);
+    scale = next; apply();
+  }, { passive: false });
+
+  let drag = null;
+  wrap.addEventListener("mousedown", ev => {
+    if (ev.button !== 0) return;
+    drag = { x: ev.clientX, y: ev.clientY, tx, ty };
+    wrap.classList.add("grabbing");
+  });
+  window.addEventListener("mousemove", ev => {
+    if (!drag) return;
+    tx = drag.tx + ev.clientX - drag.x; ty = drag.ty + ev.clientY - drag.y; apply();
+  });
+  window.addEventListener("mouseup", () => { drag = null; wrap.classList.remove("grabbing"); });
+  wrap.addEventListener("dblclick", fitView);
+
+  // sibling images for quick A/B flipping
+  S.imgList = []; S.imgIndex = -1;
+  const dir = meta.path.includes("/") ? meta.path.slice(0, meta.path.lastIndexOf("/")) : "";
+  const name = meta.path.split("/").pop();
+  setInspector(meta.name, [["尺寸", natural[0] ? `${natural[0]} × ${natural[1]}` : "…"],
+    ["大小", meta.sizeText], ["修改时间", fmtTime(meta.mtime)],
+    ["SHA-256", meta.sha256 ? meta.sha256.slice(0, 16) + "…" : "—"]],
+    `<div class="sect">操作</div><div style="font-size:11px;color:var(--text-2);line-height:1.9">
+      滚轮缩放 · 拖拽平移 · 双击适应<br><kbd>←</kbd> <kbd>→</kbd> 切换同目录图片</div>`);
+  try {
+    const listing = await api("/api/tree", { path: dir });
+    S.imgList = listing.entries.filter(e => !e.dir && (e.kind === "image"));
+    S.imgIndex = S.imgList.findIndex(e => e.path === meta.path);
+  } catch (_) { }
+}
+
+function stepImage(delta) {
+  if (!S.imgList.length) return;
+  const next = (S.imgIndex + delta + S.imgList.length) % S.imgList.length;
+  S.imgIndex = next;
+  openFile(S.imgList[next]);
+}
+
+/* ============================== 3D ============================== */
+// Two shader dialects: WebGL2 needs #version 300 es for fwidth(), WebGL1 needs
+// the derivatives extension. Getting this wrong silently links a broken program.
+const SHADER_BODY = {
+  vsAttrs: { gl2: "in vec3 aPos; in vec3 aBary; in vec3 aCol; in vec3 aNor;", gl1: "attribute vec3 aPos; attribute vec3 aBary; attribute vec3 aCol; attribute vec3 aNor;" },
+  vsVary: { gl2: "out vec3 vBary; out vec3 vCol; out vec3 vNor; out vec3 vPos;", gl1: "varying vec3 vBary; varying vec3 vCol; varying vec3 vNor; varying vec3 vPos;" },
+  fsIn: { gl2: "in vec3 vBary; in vec3 vCol; in vec3 vNor; in vec3 vPos;", gl1: "varying vec3 vBary; varying vec3 vCol; varying vec3 vNor; varying vec3 vPos;" },
+  fsOut: { gl2: "out vec4 fragColor;", gl1: "" },
+  fsWrite: { gl2: "fragColor = vec4(col, 1.0);", gl1: "gl_FragColor = vec4(col, 1.0);" },
+};
+
+function buildShaders(isGL2, canDeriv) {
+  const pick = k => SHADER_BODY[k][isGL2 ? "gl2" : "gl1"];
+  const vsHead = isGL2 ? "#version 300 es\nprecision highp float;\n" : "";
+  const fsHead = isGL2 ? "#version 300 es\n" : (canDeriv ? "#extension GL_OES_standard_derivatives : enable\n" : "");
+  const edgeCode = canDeriv
+    ? `if (uEdge > 0.5) {
+        vec3 fw = fwidth(vBary);
+        vec3 s = smoothstep(vec3(0.0), fw * 1.35, vBary);
+        float edge = 1.0 - min(min(s.x, s.y), s.z);
+        col = mix(col, uEdgeColor, clamp(edge, 0.0, 1.0) * 0.85);
+      }`
+    : "";
+
+  const vs = `${vsHead}${pick("vsAttrs")}
+uniform mat4 uMVP; uniform mat3 uNM;
+${pick("vsVary")}
+void main(){
+  vBary = aBary; vCol = aCol; vNor = normalize(uNM * aNor); vPos = aPos;
+  gl_Position = uMVP * vec4(aPos,1.0);
+}`;
+
+  const fs = `${fsHead}precision highp float;
+${pick("fsIn")}
+uniform float uEdge; uniform vec3 uEdgeColor; uniform float uPoint;
+uniform int uColorMode; uniform vec3 uBase;
+${pick("fsOut")}
+void main(){
+  if (uPoint > 0.5) { ${isGL2 ? "fragColor" : "gl_FragColor"} = vec4(uBase, 1.0); return; }
+  vec3 n = normalize(vNor);
+  if (!gl_FrontFacing) n = -n;
+  vec3 L1 = normalize(vec3(0.55, 0.72, 0.85));
+  vec3 L2 = normalize(vec3(-0.65, -0.35, 0.6));
+  float d = max(dot(n, L1), 0.0) * 0.76 + max(dot(n, L2), 0.0) * 0.26;
+  float amb = 0.30;
+  vec3 base = (uColorMode == 0) ? uBase : (uColorMode == 1 ? vCol : (n * 0.5 + 0.5));
+  vec3 col = base * (amb + d);
+  float rim = pow(1.0 - max(dot(n, normalize(vec3(0.0, 0.0, 1.0))), 0.0), 3.0) * 0.10;
+  col += rim * vec3(0.42, 0.60, 1.0);
+  ${edgeCode}
+  ${pick("fsWrite")}
+}`;
+  return { vs, fs };
+}
+
+function mat4() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k];
+    o[i * 4 + j] = s;
+  }
+  return o;
+}
+function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2), o = new Float32Array(16);
+  o[0] = f / aspect; o[5] = f; o[10] = (far + near) / (near - far); o[11] = -1;
+  o[14] = 2 * far * near / (near - far); return o;
+}
+function lookAt(eye, center, up) {
+  // Column-major, as WebGL expects: basis vectors live in the columns.
+  const z = norm(sub(eye, center)), x = norm(cross(up, z)), y = cross(z, x);
+  return new Float32Array([
+    x[0], x[1], x[2], 0,
+    y[0], y[1], y[2], 0,
+    z[0], z[1], z[2], 0,
+    -dot(x, eye), -dot(y, eye), -dot(z, eye), 1,
+  ]);
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+class MeshViewer {
+  constructor(host) {
+    this.host = host;
+    this.canvas = document.createElement("canvas");
+    host.appendChild(this.canvas);
+    const opts = { antialias: true, alpha: false, preserveDrawingBuffer: false };
+    let gl = this.canvas.getContext("webgl2", opts);
+    this.isGL2 = !!gl;
+    if (!gl) gl = this.canvas.getContext("webgl", opts);
+    this.gl = gl;
+    if (!gl) { host.innerHTML = '<div class="empty-stage">此浏览器不支持 WebGL</div>'; throw new Error("no webgl"); }
+    this.canDeriv = this.isGL2 || !!gl.getExtension("OES_standard_derivatives");
+    this.cam = { theta: 0.9, phi: 1.05, dist: 3, target: [0, 0, 0], fov: 0.75 };
+    this.auto = false; this.needsDraw = true;
+    this.build();
+    this.bind();
+    this.loop = this.loop.bind(this);
+    requestAnimationFrame(this.loop);
+  }
+
+  build() {
+    const gl = this.gl;
+    const compile = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error("shader", gl.getShaderInfoLog(s), src);
+      return s;
+    };
+    const { vs, fs } = buildShaders(this.isGL2, this.canDeriv);
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error("link", gl.getProgramInfoLog(p));
+    this.prog = p;
+    this.loc = {
+      aPos: gl.getAttribLocation(p, "aPos"), aBary: gl.getAttribLocation(p, "aBary"),
+      aCol: gl.getAttribLocation(p, "aCol"), aNor: gl.getAttribLocation(p, "aNor"),
+      uMVP: gl.getUniformLocation(p, "uMVP"), uNM: gl.getUniformLocation(p, "uNM"),
+      uEdge: gl.getUniformLocation(p, "uEdge"), uEdgeColor: gl.getUniformLocation(p, "uEdgeColor"),
+      uPoint: gl.getUniformLocation(p, "uPoint"), uColorMode: gl.getUniformLocation(p, "uColorMode"),
+      uBase: gl.getUniformLocation(p, "uBase"),
+    };
+    this.buf = { pos: gl.createBuffer(), bary: gl.createBuffer(), col: gl.createBuffer(), nor: gl.createBuffer(), box: gl.createBuffer() };
+  }
+
+  setMesh(mesh) {
+    this.mesh = mesh;
+    const gl = this.gl;
+    const tri = mesh.triangles, pos = mesh.vertices;
+    const n = tri.length;
+    const P = new Float32Array(n * 9), B = new Float32Array(n * 9), N = new Float32Array(n * 9);
+    const C = new Float32Array(n * 9);
+    const useCol = mesh.colours && mesh.colours.length === n;
+    for (let i = 0; i < n; i++) {
+      const [a, b, c] = tri[i];
+      const pa = pos[a], pb = pos[b], pc = pos[c];
+      const nrm = norm(cross(sub(pb, pa), sub(pc, pa)));
+      const col = useCol ? mesh.colours[i] : [0.68, 0.71, 0.76];
+      const cr = col[0] / 255, cg = col[1] / 255, cb = col[2] / 255;
+      const o = i * 9;
+      P.set(pa, o); P.set(pb, o + 3); P.set(pc, o + 6);
+      B.set([1, 0, 0, 0, 1, 0, 0, 0, 1], o);
+      N.set(nrm, o); N.set(nrm, o + 3); N.set(nrm, o + 6);
+      for (let k = 0; k < 3; k++) { C[o + k * 3] = cr; C[o + k * 3 + 1] = cg; C[o + k * 3 + 2] = cb; }
+    }
+    const upload = (buffer, data) => { gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); };
+    upload(this.buf.pos, P); upload(this.buf.bary, B); upload(this.buf.col, C); upload(this.buf.nor, N);
+    this.count = n * 3;
+
+    // bounding box edges
+    const [lo, hi] = mesh.bbox;
+    const v = [
+      [lo[0],lo[1],lo[2]],[hi[0],lo[1],lo[2]], [hi[0],lo[1],lo[2]],[hi[0],hi[1],lo[2]],
+      [hi[0],hi[1],lo[2]],[lo[0],hi[1],lo[2]], [lo[0],hi[1],lo[2]],[lo[0],lo[1],lo[2]],
+      [lo[0],lo[1],hi[2]],[hi[0],lo[1],hi[2]], [hi[0],lo[1],hi[2]],[hi[0],hi[1],hi[2]],
+      [hi[0],hi[1],hi[2]],[lo[0],hi[1],hi[2]], [lo[0],hi[1],hi[2]],[lo[0],lo[1],hi[2]],
+      [lo[0],lo[1],lo[2]],[lo[0],lo[1],hi[2]], [hi[0],lo[1],lo[2]],[hi[0],lo[1],hi[2]],
+      [hi[0],hi[1],lo[2]],[hi[0],hi[1],hi[2]], [lo[0],hi[1],lo[2]],[lo[0],hi[1],hi[2]],
+    ];
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf.box);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v.flat()), gl.STATIC_DRAW);
+
+    const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+    const radius = Math.max(1e-6, mesh.diagonal / 2);
+    this.cam.target = center;
+    this.cam.dist = radius * 2.9;
+    this.radius = radius;
+    this.requestDraw();
+  }
+
+  bind() {
+    const c = this.canvas;
+    let drag = null;
+    c.addEventListener("mousedown", ev => {
+      drag = { x: ev.clientX, y: ev.clientY, theta: this.cam.theta, phi: this.cam.phi, btn: ev.button, target: [...this.cam.target] };
+      c.classList.add("dragging");
+      ev.preventDefault();
+    });
+    window.addEventListener("mousemove", ev => {
+      if (!drag) return;
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if (drag.btn === 0) {
+        this.cam.theta = drag.theta - dx * 0.008;
+        this.cam.phi = Math.min(Math.PI - 0.05, Math.max(0.05, drag.phi - dy * 0.008));
+      } else {
+        const s = this.cam.dist * 0.0016;
+        const bx = (this.basis && this.basis.x) || [1, 0, 0];
+        const by = (this.basis && this.basis.y) || [0, 1, 0];
+        this.cam.target = [
+          drag.target[0] - (bx[0] * dx - by[0] * dy) * s,
+          drag.target[1] - (bx[1] * dx - by[1] * dy) * s,
+          drag.target[2] - (bx[2] * dx - by[2] * dy) * s,
+        ];
+      }
+      this.requestDraw();
+    });
+    window.addEventListener("mouseup", () => { drag = null; c.classList.remove("dragging"); });
+    c.addEventListener("contextmenu", ev => ev.preventDefault());
+    c.addEventListener("wheel", ev => {
+      ev.preventDefault();
+      this.cam.dist *= ev.deltaY > 0 ? 1.1 : 1 / 1.1;
+      this.cam.dist = Math.max(this.radius * 0.08, Math.min(this.radius * 30, this.cam.dist));
+      this.requestDraw();
+    }, { passive: false });
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    if (this.canvas.width !== w * dpr || this.canvas.height !== h * dpr) {
+      this.canvas.width = w * dpr; this.canvas.height = h * dpr;
+      this.needsDraw = true;
+    }
+  }
+
+  loop() {
+    if (this.stopped) return;
+    if (this.auto) { this.cam.theta += 0.006; this.draw(); this.syncAxis(); }
+    else if (this.needsDraw && this.mesh) { this.draw(); this.syncAxis(); this.needsDraw = false; }
+    requestAnimationFrame(this.loop);
+  }
+
+  /** Draw now instead of waiting for the next frame; rAF is throttled in
+   *  background tabs and headless capture, which would leave stale pixels. */
+  requestDraw() {
+    this.needsDraw = true;
+    if (this.mesh && !this.stopped) {
+      this.draw(); this.syncAxis(); this.needsDraw = false;
+    }
+  }
+
+  stop() { this.stopped = true; }
+
+  syncAxis() {
+    if (!this.axisNodes) return;
+    const p = this.axisProjection();
+    p.forEach(([x, y], i) => {
+      const line = this.axisNodes.lines[i], text = this.axisNodes.texts[i];
+      if (!line) return;
+      line.setAttribute("x2", (x * 26).toFixed(1)); line.setAttribute("y2", (y * 26).toFixed(1));
+      text.setAttribute("x", (x * 31 + 2).toFixed(1)); text.setAttribute("y", (y * 31 + 3).toFixed(1));
+    });
+  }
+
+  draw() {
+    this.resize();
+    const gl = this.gl, c = this.canvas;
+    gl.viewport(0, 0, c.width, c.height);
+    gl.clearColor(0.039, 0.051, 0.078, 1);
+    if (document.documentElement.dataset.theme === "light") gl.clearColor(0.965, 0.976, 0.988, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    // CAD meshes arrive with mixed winding; render both faces and let the
+    // fragment shader flip the normal for back faces.
+    gl.disable(gl.CULL_FACE);
+    gl.useProgram(this.prog);
+
+    const { theta, phi, dist, target, fov } = this.cam;
+    // Z-up, matching CATIA / Process Simulate conventions.
+    const eye = [
+      target[0] + dist * Math.sin(phi) * Math.cos(theta),
+      target[1] + dist * Math.sin(phi) * Math.sin(theta),
+      target[2] + dist * Math.cos(phi),
+    ];
+    const zAxis = norm(sub(eye, target));
+    const xAxis = norm(cross([0, 0, 1], zAxis));
+    const yAxis = cross(zAxis, xAxis);
+    this.basis = { x: xAxis, y: yAxis };
+
+    const proj = perspective(fov, c.width / c.height, Math.max(dist * 0.002, 0.01), dist * 40);
+    const view = lookAt(eye, target, [0, 0, 1]);
+    const mvp = mul(proj, view);
+    this.lastView = view;
+
+    gl.uniformMatrix4fv(this.loc.uMVP, false, mvp);
+    gl.uniformMatrix3fv(this.loc.uNM, false, new Float32Array([1,0,0, 0,1,0, 0,0,1]));
+    gl.uniform1f(this.loc.uEdge, S.showWire ? 1 : 0);
+    gl.uniform3f(this.loc.uEdgeColor, 0.06, 0.09, 0.14);
+    gl.uniform1f(this.loc.uPoint, 0);
+    gl.uniform1i(this.loc.uColorMode, S.colour === "auto" ? (this.mesh.colours?.length ? 1 : 0) : S.colour === "normal" ? 2 : 0);
+    gl.uniform3f(this.loc.uBase, 0.62, 0.66, 0.72);
+
+    const bindAttr = (buf, loc, size) => {
+      if (loc < 0) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+    };
+    bindAttr(this.buf.pos, this.loc.aPos, 3);
+    bindAttr(this.buf.bary, this.loc.aBary, 3);
+    bindAttr(this.buf.col, this.loc.aCol, 3);
+    bindAttr(this.buf.nor, this.loc.aNor, 3);
+    gl.drawArrays(gl.TRIANGLES, 0, this.count);
+
+    if (S.showBox) {
+      gl.disable(gl.CULL_FACE);
+      gl.uniform1f(this.loc.uPoint, 0);
+      gl.uniform1i(this.loc.uColorMode, 0);
+      gl.uniform3f(this.loc.uBase, 0.31, 0.55, 1.0);
+      gl.uniform1f(this.loc.uEdge, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buf.box);
+      gl.enableVertexAttribArray(this.loc.aPos);
+      gl.vertexAttribPointer(this.loc.aPos, 3, gl.FLOAT, false, 0, 0);
+      if (this.loc.aNor >= 0) { gl.disableVertexAttribArray(this.loc.aNor); gl.vertexAttrib3f(this.loc.aNor, 0, 0, 1); }
+      if (this.loc.aBary >= 0) { gl.disableVertexAttribArray(this.loc.aBary); gl.vertexAttrib3f(this.loc.aBary, 1, 1, 1); }
+      gl.drawArrays(gl.LINES, 0, 24);
+    }
+  }
+
+  axisProjection() {
+    if (!this.lastView) return [[0, 0], [0, 0], [0, 0]];
+    const v = this.lastView;
+    return [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(a => [
+      v[0] * a[0] + v[4] * a[1] + v[8] * a[2],
+      -(v[1] * a[0] + v[5] * a[1] + v[9] * a[2]),
+    ]);
+  }
+}
+
+function framingBox(vertices) {
+  // Robust framing: a stray assembly instance a few metres away must not shrink
+  // the part to a speck. Quartiles describe the bulk of the geometry; anything
+  // beyond 3×IQR on an axis is treated as an outlier and excluded from framing
+  // (it is still rendered).
+  const n = vertices.length;
+  const sortedAxis = k => {
+    const a = new Float64Array(n);
+    for (let i = 0; i < n; i++) a[i] = vertices[i][k];
+    a.sort();
+    return a;
+  };
+  const lo = [], hi = [];
+  for (let k = 0; k < 3; k++) {
+    const a = sortedAxis(k);
+    const q1 = a[Math.floor(n * 0.25)], q3 = a[Math.floor(n * 0.75)];
+    const iqr = Math.max(q3 - q1, 1e-6);
+    lo[k] = q1 - 3 * iqr; hi[k] = q3 + 3 * iqr;
+  }
+  let mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity], kept = 0;
+  for (const p of vertices) {
+    if (p[0] < lo[0] || p[0] > hi[0] || p[1] < lo[1] || p[1] > hi[1] || p[2] < lo[2] || p[2] > hi[2]) continue;
+    kept++;
+    for (let k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+  }
+  if (kept < n * 0.5) {
+    mn = [Infinity, Infinity, Infinity]; mx = [-Infinity, -Infinity, -Infinity];
+    for (const p of vertices) for (let k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+  }
+  const center = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2];
+  const radius = Math.max(1e-6, Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 2);
+  return { lo: mn, hi: mx, center, radius, kept };
+}
+
+async function viewMesh(meta) {
+  const stage = $("#stage");
+  stage.innerHTML = '<div class="spinner"><div style="text-align:center"><div class="ring" style="margin:0 auto"></div><div class="lbl" id="mlbl">解码网格…</div></div></div>';
+
+  if (!meta.meshSupported) {
+    await viewHex(meta);
+    const note = el("div", "warnbox",
+      `该格式（${esc(meta.suffix)}）没有内置 3D 解码器，已切换为十六进制视图。已支持 .cgr / .stl / .obj / .jt。`);
+    $("#ins-body").prepend(note);
+    $("#chip-kind").textContent = "二进制";
+    return;
+  }
+
+  let buffer;
+  try {
+    const res = await fetch(`/api/mesh?path=${encodeURIComponent(meta.path)}`);
+    if (!res.ok) { const e = await res.json(); throw new Error(e.error || "解码失败"); }
+    buffer = await res.arrayBuffer();
+  } catch (e) {
+    stage.innerHTML = `<div class="empty-stage"><div class="errbox" style="max-width:520px;text-align:left">
+      <b>无法预览该网格</b><br>${esc(e.message)}</div></div>`;
+    return;
+  }
+
+  const magic = new TextDecoder().decode(buffer.slice(0, 4));
+  if (magic !== "MSH1") { stage.innerHTML = '<div class="empty-stage">响应格式错误</div>'; return; }
+  const hlen = new DataView(buffer).getUint32(4, true);
+  const header = JSON.parse(new TextDecoder().decode(buffer.slice(8, 8 + hlen)));
+  let off = 8 + hlen;
+  const nv = header.vertices, nf = header.triangles;
+  const pos = new Float32Array(buffer, off, nv * 3); off += nv * 12;
+  const idx = new Uint32Array(buffer, off, nf * 3); off += nf * 12;
+  let colours = null;
+  if (header.hasColours) colours = new Uint8Array(buffer, off, nf * 3);
+
+  // rebuild triangles as arrays of vertex triples
+  const triangles = new Array(nf);
+  for (let i = 0; i < nf; i++) triangles[i] = [idx[i * 3], idx[i * 3 + 1], idx[i * 3 + 2]];
+  const colourList = colours ? Array.from({ length: nf }, (_, i) => [colours[i * 3], colours[i * 3 + 1], colours[i * 3 + 2]]) : [];
+
+  const mesh = {
+    vertices: Array.from({ length: nv }, (_, i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]),
+    triangles, colours: colourList, bbox: header.bbox, diagonal: header.diagonal,
+  };
+
+  stage.innerHTML = "";
+  const wrap = el("div", "mesh-wrap");
+  stage.appendChild(wrap);
+
+  const hud = el("div", "mesh-hud");
+  hud.innerHTML = `<div class="hud-card">
+    <b>${esc(header.name)}</b><br>
+    ${nf.toLocaleString()} 三角形 · ${nv.toLocaleString()} 顶点<br>
+    包围盒 ${header.extent.map(v => v.toFixed(1)).join(" × ")} mm<br>
+    ${header.leafCount} 个几何叶 · 解码 ${header.decodeMs} ms
+  </div>`;
+  wrap.appendChild(hud);
+
+  const tools = el("div", "mesh-tools");
+  const mkBtn = (label, on, handler) => {
+    const b = el("button", "tbtn" + (on ? " on" : ""), label);
+    b.onclick = () => { handler(b); viewer.requestDraw(); };
+    tools.appendChild(b); return b;
+  };
+  wrap.appendChild(tools);
+
+  const axis = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  axis.setAttribute("class", "axis"); axis.setAttribute("viewBox", "-40 -40 80 80");
+  axis.innerHTML = `<circle cx="0" cy="0" r="34" fill="none" stroke="currentColor" stroke-opacity=".12"/>
+    <line id="ax" x1="0" y1="0" x2="0" y2="0" stroke="#f85149" stroke-width="2" stroke-linecap="round"/>
+    <line id="ay" x1="0" y1="0" x2="0" y2="0" stroke="#3fb950" stroke-width="2" stroke-linecap="round"/>
+    <line id="az" x1="0" y1="0" x2="0" y2="0" stroke="#4f8cff" stroke-width="2" stroke-linecap="round"/>
+    <text id="tx" x="0" y="0" fill="#f85149" font-size="8" font-family="monospace">X</text>
+    <text id="ty" x="0" y="0" fill="#3fb950" font-size="8" font-family="monospace">Y</text>
+    <text id="tz" x="0" y="0" fill="#4f8cff" font-size="8" font-family="monospace">Z</text>`;
+  wrap.appendChild(axis);
+
+  let viewer;
+  try { viewer = new MeshViewer(wrap); }
+  catch (_) { return; }
+  viewer.setMesh(mesh);
+
+  const frame = framingBox(mesh.vertices);
+  const resetView = () => {
+    viewer.cam.theta = 0.9; viewer.cam.phi = 1.12;
+    viewer.cam.target = [...frame.center];
+    viewer.cam.dist = frame.radius * 2.55;
+    viewer.radius = frame.radius;
+    viewer.requestDraw();
+  };
+  resetView();
+  window.__viewer = viewer;
+
+  mkBtn("实体", true, b => { S.showWire = false; b.classList.remove("on"); });
+  const wireBtn = mkBtn("边线", false, b => { S.showWire = !S.showWire; b.classList.toggle("on", S.showWire); });
+  const boxBtn = mkBtn("包围盒", false, b => { S.showBox = !S.showBox; b.classList.toggle("on", S.showBox); });
+  const rotBtn = mkBtn("自动旋转", false, b => { viewer.auto = !viewer.auto; b.classList.toggle("on", viewer.auto); });
+  mkBtn("材质色", true, b => {
+    tools.querySelectorAll('[data-grp="col"]').forEach(n => n.classList.remove("on"));
+    b.classList.add("on"); b.dataset.grp = "col"; S.colour = "auto";
+  });
+  mkBtn("单色", false, b => {
+    tools.querySelectorAll('[data-grp="col"]').forEach(n => n.classList.remove("on"));
+    b.classList.add("on"); b.dataset.grp = "col"; S.colour = "flat";
+  });
+  mkBtn("法线", false, b => {
+    tools.querySelectorAll('[data-grp="col"]').forEach(n => n.classList.remove("on"));
+    b.classList.add("on"); b.dataset.grp = "col"; S.colour = "normal";
+  });
+  mkBtn("重置", false, b => resetView());
+
+  // axis gizmo follows the camera
+  viewer.axisNodes = {
+    lines: [axis.querySelector("#ax"), axis.querySelector("#ay"), axis.querySelector("#az")],
+    texts: [axis.querySelector("#tx"), axis.querySelector("#ty"), axis.querySelector("#tz")],
+  };
+  viewer.syncAxis();
+
+  // inspector
+  const rows = [
+    ["三角形", nf.toLocaleString()],
+    ["顶点", nv.toLocaleString()],
+    ["几何叶", String(header.leafCount)],
+    ["包围盒", header.extent.map(v => v.toFixed(1)).join(" × ")],
+    ["对角线", header.diagonal.toFixed(1) + " mm"],
+    ["解码耗时", header.decodeMs + " ms"],
+    ["文件大小", fmtSize(header.size)],
+  ];
+  let extra = "";
+  if (header.warnings && header.warnings.length) {
+    extra += `<div class="sect">解码提示</div>` + header.warnings.slice(0, 6).map(w => `<div class="warnbox">${esc(w)}</div>`).join("");
+  }
+  extra += `<div class="sect">操作</div><div style="font-size:11px;color:var(--text-2);line-height:1.9">
+    左键旋转 · 右键平移 · 滚轮缩放<br>双击画布重置视图</div>`;
+  setInspector(meta.name, rows, extra);
+
+  wrap.querySelector("canvas").addEventListener("dblclick", resetView);
+}
+
+/* ============================== welcome ============================== */
+function welcome() {
+  const stage = $("#stage");
+  stage.innerHTML = `<div class="welcome"><div class="welcome-in">
+    <h1>一个窗口看完 <em>整个工作区</em></h1>
+    <p>3D 网格、CATIA 截图、日志、JSON 报告、CSV 采样和二进制容器，全部就地预览，不上传、不联网。</p>
+    <div class="cards">
+      <div class="card"><div class="t"><i style="background:#a371f7"></i>3D 网格</div>
+        <div class="d">自研 WebGL 渲染，轨道相机、边线、包围盒、材质色</div><div class="x">.cgr .stl .obj .jt</div></div>
+      <div class="card"><div class="t"><i style="background:#3fb950"></i>图片</div>
+        <div class="d">缩放平移、双击适应、同目录左右键快速对照</div><div class="x">.png .bmp .jpg .webp</div></div>
+      <div class="card"><div class="t"><i style="background:#4f8cff"></i>代码 / 日志</div>
+        <div class="d">语法高亮、行号、自动识别 UTF-8 / GB18030</div><div class="x">.py .cs .md .log .ps1</div></div>
+      <div class="card"><div class="t"><i style="background:#d29922"></i>表格</div>
+        <div class="d">CSV/TSV 直接成表，表头固定、行号对齐</div><div class="x">.csv .tsv</div></div>
+      <div class="card"><div class="t"><i style="background:#7aa2ff"></i>JSON</div>
+        <div class="d">可折叠树，报告与审计文件一眼看结构</div><div class="x">.json</div></div>
+      <div class="card"><div class="t"><i style="background:#6f7b8d"></i>二进制</div>
+        <div class="d">十六进制 + ASCII，逆向时先看容器头</div><div class="x">.3DRep .3dxml .exe .dll</div></div>
+    </div>
+  </div></div>`;
+  $("#crumbs").textContent = "工作区";
+  $("#chip-kind").hidden = true;
+  $("#ins-name").textContent = "";
+  $("#ins-body").innerHTML = `<div style="color:var(--dim);font-size:11.5px;line-height:1.7">
+    选择左侧文件查看详情。<br>3D 文件可直接预览。</div>`;
+}
+
+/* ============================== boot ============================== */
+async function boot() {
+  let opened = false;
+  try {
+    const health = await api("/api/health");
+    const data = await loadTree("");
+    renderRoot(data.entries);
+    $("#foot-stat").textContent = `${data.entries.length} 项 · ${health.jt ? "JT 解码器就绪" : "JT 未就绪"}`;
+    const hash = decodeURIComponent((location.hash || "").slice(1));
+    if (hash) {
+      try {
+        const meta = await api("/api/meta", { path: hash });
+        await revealPath(hash);
+        await openFile({ path: hash, name: meta.name, kind: meta.kind });
+        opened = true;
+      } catch (_) { }
+    }
+  } catch (e) {
+    treeEl.innerHTML = `<div class="row" style="color:var(--err)">连接失败：${esc(e.message)}</div>`;
+    $("#foot-stat").textContent = "离线";
+  }
+  if (!opened) welcome();
+}
+
+$("#btn-back").onclick = () => {
+  if (S.current && S.current.path.includes("/")) {
+    revealPath(S.current.path.slice(0, S.current.path.lastIndexOf("/")));
+  } else if (S.current) {
+    welcome(); history.replaceState(null, "", "#");
+  }
+};
+$("#btn-refresh").onclick = () => { S.dirCache.clear(); boot(); };
+$("#btn-theme").onclick = () => {
+  const html = document.documentElement;
+  html.dataset.theme = html.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("txv-theme", html.dataset.theme); } catch (_) { }
+  if (window.__viewer) window.__viewer.requestDraw();
+};
+$("#btn-sidebar").onclick = () => { $("#app").classList.toggle("no-sidebar"); };
+$("#btn-ins").onclick = () => { $("#app").classList.toggle("no-inspector"); };
+
+document.addEventListener("keydown", ev => {
+  if (ev.target.tagName === "INPUT") return;
+  if (ev.key === "F5") { ev.preventDefault(); $("#btn-refresh").click(); }
+  if (ev.key === "ArrowLeft" && S.currentKind === "image") stepImage(-1);
+  if (ev.key === "ArrowRight" && S.currentKind === "image") stepImage(1);
+});
+
+try {
+  const saved = localStorage.getItem("txv-theme");
+  if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+} catch (_) { }
+boot();
+</script>
+</body>
+</html>

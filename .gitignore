@@ -1,0 +1,21 @@
+# ---------- 构建产物 ----------
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+
+# ---------- 运行时日志 ----------
+debug.log
+*.log
+
+# ---------- Python ----------
+__pycache__/
+*.pyc
+
+# ---------- 本地数据 / 临时文件 ----------
+.workbuddy/
+*.tmp
+Thumbs.db
+desktop.ini
